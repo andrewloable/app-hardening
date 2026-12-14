@@ -4,6 +4,12 @@ Layered app hardening / Runtime Application Self-Protection (RASP) for
 **Android · iOS · macOS · Windows · Linux**, built from first-party OS/SDK primitives
 only — no third-party or commercial protection product is required, referenced, or assumed.
 
+**Web apps too.** Browser front ends and SPAs, their HTTP backends, and Electron/WebView
+shells get their own control set — **W1–W16** in `references/web.md`, mapped to OWASP ASVS
+5.0 — because most native controls have no browser equivalent. `references/web-frameworks.md`
+says where each control lives in Angular, React, Next.js, Vue/Nuxt, SvelteKit, ASP.NET Core,
+Blazor, Go, Rust, PHP and Node.js.
+
 It's an **AI-agent skill**, not a library you import. You tell your coding agent what to
 harden; it runs the loop — **assess → build → verify → report** — against the canonical
 playbook in `references/`. One install wires **Claude Code, Codex CLI, Cursor, Gemini CLI,
@@ -41,6 +47,10 @@ That's the whole loop. The agent reads `references/playbook.md`, works by contro
 | **One specific control** | "Add **C11 TLS pinning** (primary + backup pin + expiry) per the app-hardening guide for my platform." |
 | **Verify a build** | "Run `verify/verify.sh --artifact build/app-release.aab` and explain every WARN/FAIL." |
 | **Wire into CI** | "Add app-hardening's `verify/` to CI so a hardening regression fails the build." |
+| **Harden a web app** | "Harden this web app to **tier 2** using app-hardening's web guide (W1–W16). Implement only the missing controls." |
+| **Harden a framework app** | "Harden this Next.js front end and its ASP.NET Core API with app-hardening: web guide plus the framework notes." |
+| **Check a live site** | "Run `verify/verify.sh --platform web --project . --url https://staging.example.com` and explain every WARN/FAIL." |
+| **Post-quantum / CNSA check** | "Run app-hardening **assess** with the crypto inventory. Which algorithms are not CNSA-approved, and does this app need the **cnsa** crypto profile (playbook Appendix B)?" |
 
 **Pick the smallest tier that fits your data** — every control is code someone maintains at 3am:
 
@@ -49,6 +59,10 @@ That's the whole loop. The agent reads `references/playbook.md`, works by contro
 | **T1** low | content / marketing | C1, C11, C12, C16 |
 | **T2** standard | accounts / personal data | T1 + C3, C4, C5, C7, C13, C14, C15 |
 | **T3** high | payments / health / identity | T2 + C2, C6, C8, C9, C10, full policy + server attestation |
+
+Web apps use the W set: **T1** = W1, W2, W3, W11, W12 · **T2** adds W4–W10, W13, W14 · **T3**
+adds W15 and the strict variants · add W16 whenever the app ships in an Electron/WebView
+shell. Details: `references/web.md`.
 
 ---
 
@@ -95,12 +109,45 @@ need `bundletool` — each **SKIPs with guidance** when the tool is absent, so C
 Local-only app with no network? Add `--tier 1` (`-Tier 1` on Windows) so a missing TLS pin
 WARNs instead of FAILing.
 
+Building for a government or defence customer? Add `--crypto-profile cnsa`
+(`-CryptoProfile cnsa` on Windows): the crypto inventory then FAILs on P-256, DSA and RSA
+below 3072 bits instead of listing them as INFO (playbook Appendix B). `verify/selftest.sh`
+checks that logic against fixtures.
+
+### Web mode
+
+`--platform web` skips the native checks and runs the web set (W1–W16):
+
+```bash
+verify/verify.sh --platform web --project .                                     # source scans
+verify/verify.sh --platform web --project . --artifact dist                     # + build output
+verify/verify.sh --platform web --project . --url https://staging.example.com   # + live response headers
+verify/verify.sh --platform web --project . --headers-file headers.txt          # + saved headers
+pwsh verify/verify.ps1 -Platform web -Project . -Artifact dist -HeadersFile headers.txt
+```
+
+| Input | Checks |
+|---|---|
+| source tree | raw-HTML / eval sinks (W6), wildcard CORS (W10), lockfile (W11), secrets and client-exposed env vars (W12), tokens in web storage (W13), Electron / WebView flags (W16) |
+| source tree, framework escape hatches | TLS certificate verification disabled (W1), CSRF protection switched off (W5), server-template raw HTML (W6), SQL built by string formatting (W7), debug mode (W14) |
+| `--artifact <dir>` | source maps and secrets in the bundle (W12), cross-origin scripts without `integrity` (W11), inline event handlers (W2) |
+| `--url` / `--headers-file` | HTTP→HTTPS redirect and HSTS (W1), CSP (W2), security headers (W3), cookie flags (W4), CORS (W10) |
+
+It FAILs on: a missing HSTS, CSP or `nosniff` header; a cookie without `Secure`; a
+session-like cookie without `HttpOnly`; wildcard CORS with credentials; plain HTTP served
+without a redirect; a secret-named variable behind a client-exposed env prefix; an insecure
+Electron / WebView flag; TLS certificate verification disabled in code. Everything that
+needs a logged-in session (CSRF, authorization, rate limits) prints SKIP with the test to
+run by hand. `verify/tests/run.sh` runs the harness's own fixture tests.
+
 ---
 
 ## Coverage matrix (control × platform)
 
-All 16 controls have a concrete OS-native implementation on every platform; the table shows
-the primary primitive each uses.
+All 16 controls are covered on every platform; the table shows the primary primitive each uses.
+About half of the 80 cells come with a code sample in the platform guide; the rest are written
+direction (most of macOS and Linux, and C6 everywhere except iOS). One cell needs a tool the
+platform does not ship: Windows C1 for .NET (an IL obfuscator).
 
 | # | Control | Android | iOS | macOS | Windows | Linux |
 |---|---|---|---|---|---|---|
@@ -112,7 +159,7 @@ the primary primitive each uses.
 | C6 | Attestation | Play Integrity (server) | App Attest (server) | SE key + MDM/device attest | TPM health attest (server) | TPM remote attest (server) |
 | C7 | Root/JB detect | native su/prop scan | native JB signal fuse | DYLD/SIP signals | elevation/protection signals | euid/`LD_*`/LSM signals |
 | C8 | VM detect | qemu/build props | simulator/env checks | hypervisor/IOReg | CPUID/registry/timing | CPUID/DMI (low weight) |
-| C9 | Anti-debug | `ptrace`/TracerPid | `proc_pidinfo` TRACED + `PT_DENY_ATTACH` | `proc_pidinfo` TRACED + `PT_DENY_ATTACH` | `IsDebuggerPresent`/PEB/Nt query | `prctl` + TracerPid |
+| C9 | Anti-debug | TracerPid | `proc_pidinfo` TRACED + `PT_DENY_ATTACH` | `proc_pidinfo` TRACED + `PT_DENY_ATTACH` | `IsDebuggerPresent`/PEB/Nt query | `prctl` + TracerPid |
 | C10 | Anti-hook | `/proc/self/maps` scan | dyld image scan | hardened runtime + scan | mitigation policy + module scan | `LD_PRELOAD`/maps + RELRO |
 | C11 | TLS pinning | network_security_config + SPKI | ATS + SecTrust SPKI | URLSession SPKI | `HttpClientHandler` SPKI | TLS verify-cb SPKI |
 | C12 | Config hardening | manifest flags | entitlements/ATS | hardened runtime + notarize | Authenticode + mitigation policy | hardening flags + systemd unit |
@@ -120,6 +167,30 @@ the primary primitive each uses.
 | C14 | Threat bus + policy | `SharedFlow` | Combine/notification | Combine/notification | event/`IObservable` | in-proc dispatcher |
 | C15 | Biometric-gated ops | auth-bound Keystore key | SE key + `LAContext` | SE key + Touch ID | Windows Hello key | PAM/polkit/TPM-PIN |
 | C16 | Anti-leak | `FLAG_SECURE` + log scrub | resign-active cover + scrub | resign-active cover + scrub | capture-exclude + log scrub | no-core + `mlock` + scrub |
+
+### Web control set (W1–W16)
+
+Web apps use their own controls (`references/web.md`); the table shows the primary primitive.
+Per-framework specifics are in `references/web-frameworks.md`.
+
+| # | Control | Primary primitive |
+|---|---|---|
+| W1 | Transport security | HTTPS redirect + `Strict-Transport-Security` |
+| W2 | Content Security Policy | nonce / hash `script-src` |
+| W3 | Security headers | `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `frame-ancestors` |
+| W4 | Session cookies | `__Host-` + `Secure; HttpOnly; SameSite`, server-side sessions |
+| W5 | CSRF defence | `Sec-Fetch-Site` / `Origin` check + session-bound token |
+| W6 | XSS sinks | auto-escaping, `textContent`, no raw-HTML / eval sinks |
+| W7 | Input validation | server-side schema validation, parameterized queries |
+| W8 | Authentication | scrypt / Argon2id, WebAuthn step-up verified server-side |
+| W9 | Authorization | deny by default, per-object server checks |
+| W10 | CORS | exact-match origin allow-list |
+| W11 | Supply chain | lockfile + audit in CI, `integrity` on cross-origin scripts |
+| W12 | Secrets / bundle | no secrets or source maps shipped; non-extractable WebCrypto keys |
+| W13 | Storage / caching | no tokens in web storage, `Cache-Control: no-store`, `Clear-Site-Data` |
+| W14 | Logging / errors | generic errors, server-side event log, CSP reports |
+| W15 | Rate limiting | per-account + per-client throttles, `429` + `Retry-After` |
+| W16 | Web shells | Electron / WebView isolation, origin-allow-listed bridge, debugging off |
 
 ---
 
@@ -173,6 +244,12 @@ Windows `-Upgrade`). The install slug stays `app-hardening` no matter what you n
 
 - **Compliance.** Every control maps to OWASP **MASVS v2.0** + the **MASTG** test area in
   `references/playbook.md` → Appendix A, so assess scores roll up by MASVS category for an audit.
+- **Web compliance.** Web controls (W1–W16) map to OWASP **ASVS 5.0** chapters in
+  `references/web.md` → ASVS 5.0 mapping.
+- **Post-quantum.** `references/playbook.md` → Appendix B applies NSA advisory PP-26-4956
+  (CNSA 2.0): a **default** crypto profile (hardware-backed keys first), an opt-in **cnsa**
+  profile, a crypto inventory in assess, and TLS 1.3 with post-quantum or hybrid key
+  exchange where both sides offer it.
 - **Red-team loop.** Static verify proves a control *exists*, not that it *holds*. Pair this
   defensive skill with an offensive app-audit agent that attacks the build
   (root/debug/MITM/hook bypass) and measures what survives — on a build **you own or are
@@ -202,10 +279,12 @@ app-hardening/
 ├─ GEMINI.md              Gemini CLI entry
 ├─ agents/                Cursor rule + OpenCode sub-agent definition
 ├─ references/            canonical knowledge (single source of truth)
-│  ├─ playbook.md         controls C1–C16, threat model, tiers, policy, §5 matrix, MASVS (App. A)
+│  ├─ playbook.md         controls C1–C16, threat model, tiers, policy, §5 matrix, MASVS (App. A), crypto profiles (App. B)
 │  ├─ assess.md           read-only gap scan (present/partial/missing)
-│  └─ android·ios·macos·windows·linux.md   per-control native implementations
-└─ verify/               runnable harness (verify.sh / verify.ps1)
+│  ├─ android·ios·macos·windows·linux.md   per-control native implementations
+│  ├─ web.md              web control set W1–W16 (browser apps, backends, web shells)
+│  └─ web-frameworks.md   where each W control lives per framework (SPA + back end)
+└─ verify/               runnable harness (verify.sh / verify.ps1) + selftest.sh
 ```
 
 Every agent entry file is thin and routes to `references/` — the implementation knowledge

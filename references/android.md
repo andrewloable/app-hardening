@@ -40,14 +40,19 @@ Put crypto/integrity/anti-debug in a Rust `cdylib` and call via JNI. `Cargo.toml
 crate-type = ["cdylib"]
 [dependencies]
 jni = "0.21"        # thin JNI bindings
-libc = "0.2"        # thin libc bindings (ptrace, system properties)
+libc = "0.2"        # thin libc bindings (system properties)
 [profile.release]
 opt-level = "z"
 lto = true
 panic = "abort"
 strip = "symbols"
 ```
-Build per-ABI straight into `jniLibs/` with `cargo-ndk` (uses the NDK linker; no C toolchain):
+Build per-ABI straight into `jniLibs/` with `cargo-ndk` (uses the NDK linker; no C toolchain).
+`cargo-ndk` is a community cargo subcommand — the one build helper in this guide that is not
+part of the Android SDK/NDK or the Rust toolchain. To do without it, set `linker` under each
+`[target.<triple>]` in `.cargo/config.toml` to the NDK clang wrapper for that ABI and API level
+(in the NDK's `toolchains/llvm/prebuilt/<host>/bin/`), run `cargo build --release --target
+<triple>`, and copy each `libguard.so` into `jniLibs/<abi>/`. With `cargo-ndk`:
 ```
 cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o app/src/main/jniLibs build --release
 ```
@@ -82,6 +87,18 @@ For provenance, generate an attestation challenge from the server and use key
 attestation (`setAttestationChallenge`) so the server can verify the key lives in
 TEE/StrongBox. Keys are non-exportable — you use them by handle, never read them.
 
+**Crypto profile (playbook Appendix B).** The AES-256 key above meets both profiles.
+For asymmetric keys (signing, C15):
+- *default profile:* EC P-256, StrongBox-backed where the device has it.
+- *cnsa profile:* on Android 17 and later, generate an ML-DSA-87 key in Android Keystore
+  through the standard `KeyPairGenerator` API. Confirm the algorithm name in the Android 17
+  `KeyProperties` reference before use; the key is TEE-backed, so treat StrongBox as
+  unavailable for it unless the device proves otherwise. Below Android 17 use EC P-384
+  (`ECGenParameterSpec("secp384r1")`), which is TEE-backed: StrongBox offers P-256 only.
+  Record whichever fallback you take as residual risk (Appendix B.3 rule 4).
+- Send the algorithm name with every public key and signature so the server can accept
+  more than one (Appendix B.3 rule 3).
+
 ## C4 — Encrypted storage
 
 AES-GCM keyed from the Keystore key above:
@@ -113,7 +130,10 @@ fun signatureMatches(ctx: Context, expectedSha256: String): Boolean {
     }
 }
 ```
-Pin the *release* cert digest. Pair with C6 — never trust this alone.
+Pin the *release* cert digest. Pair with C6 — never trust this alone. Under the cnsa
+crypto profile compare a `SHA-384` digest instead (`MessageDigest.getInstance("SHA-384")`).
+APK signing itself uses the algorithm of your signing key and the store's — a vendor-owned
+trust anchor to list in the report (playbook Appendix B.3 rule 6).
 
 ## C6 — Attestation (server-verified)
 
@@ -143,9 +163,9 @@ fn get_prop(name: &str) -> Option<String> {
 
 // C9: debugger attached?
 fn debugger_present() -> bool {
-    // PTRACE_TRACEME: -1 ⇒ a debugger already traces us. NB side effect — on success this
-    // marks the process traced by its parent, so call it once, early, from a single guard.
-    if unsafe { libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) } == -1 { return true; }
+    // TracerPid in /proc/self/status is non-zero while a tracer is attached. Do not "probe"
+    // with ptrace(PTRACE_TRACEME): it makes the parent (zygote) our tracer, and a traced process
+    // stops at every signal until its tracer resumes it — zygote never does.
     fs::read_to_string("/proc/self/status").ok()
         .and_then(|s| s.lines().find(|l| l.starts_with("TracerPid:"))
             .and_then(|l| l.split_whitespace().nth(1)?.parse::<i32>().ok()))
@@ -205,6 +225,14 @@ suspicious package presence) — multiple weak signals, scored, beat one boolean
 Reference: `<application android:networkSecurityConfig="@xml/network_security_config">`.
 Add a programmatic SPKI pin in your HTTP client too. Primary + backup + expiry, always.
 
+**Key exchange (playbook Appendix B).** Pinning authenticates the server; it does not
+protect traffic that is being recorded today. Require TLS 1.3 and let the platform TLS
+stack negotiate a post-quantum hybrid group (IETF RFC 10024, for example
+`X25519MLKEM768`) when the device and the server both offer it — do not bundle your own
+TLS stack to get it. Confirm the negotiated group with the handshake test in playbook §5.
+`<pin digest>` accepts only `SHA-256`; under the cnsa profile record that as a
+platform-fixed digest in the report.
+
 ## C12 — Manifest & build hardening
 
 ```xml
@@ -248,6 +276,7 @@ KeyGenParameterSpec.Builder("payment_key", PURPOSE_SIGN)
     .build()
 // Use the key inside a BiometricPrompt CryptoObject — unusable without fresh auth.
 ```
+`payment_key` follows the same crypto-profile rule as C3 (playbook Appendix B.3 rule 4).
 
 ## C16 — Anti-leak
 

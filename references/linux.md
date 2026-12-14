@@ -33,6 +33,12 @@ mandatory-access-control LSM, IMA/EVM, PAM) — no third-party security product.
 - **TPM 2.0**: generate a non-exportable key sealed to the TPM (optionally bound to
   PCR state / a PIN); use it by handle via the TPM software stack or a PKCS#11
   bridge. The private key never leaves the TPM.
+- **Crypto profile (playbook Appendix B):** TPM key algorithms depend on the chip, so
+  probe them (`tpm2_getcap ecc-curves`, `tpm2_getcap algorithms`) instead of assuming.
+  Default profile: ECC P-256. cnsa profile: ECC P-384 where the chip lists it; treat a
+  post-quantum TPM key as unavailable unless the probe shows one; otherwise keep the
+  TPM's P-256 key and record it as residual risk (Appendix B.3 rule 4). Send the
+  algorithm name with every public key and signature (Appendix B.3 rule 3).
 - **Kernel keyring** for process/session secrets that must not hit userspace disk:
 ```rust
 use std::ffi::CString;
@@ -43,14 +49,14 @@ let k = unsafe {
     libc::syscall(libc::SYS_add_key, typ.as_ptr(), desc.as_ptr(),
                   secret.as_ptr(), secret.len(), KEY_SPEC_PROCESS_KEYRING)
 } as i32;
-// tight perms: POS_VIEW|POS_READ|USR_VIEW — read-only, no write/setattr
+// tight perms: POS_VIEW|POS_SEARCH|USR_VIEW — the possessor can find and read it; no write/setattr
 unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_SETPERM, k, 0x0901_0000); }
 // retrieve later via SYS_keyctl/KEYCTL_READ; revoke on logout/wipe.
 ```
 - Hardware tokens (FIDO2 / smartcards) via PKCS#11 where present.
 
 ## C4 — Encrypted storage
-- Wrap a per-record AES-GCM data key with the TPM key (C3); store wrapped key +
+- Wrap a per-record AES-256-GCM data key with the TPM key (C3); store wrapped key +
   ciphertext. Never store plaintext secrets in dotfiles/config.
 - For desktop user secrets, use the **Secret Service API** (the freedesktop
   D-Bus standard) so secrets sit in the session-encrypted store, not your files.
@@ -62,6 +68,11 @@ unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_SETPERM, k, 0x0901_0000); }
 // std::fs::read("/proc/self/exe") → SHA-256 → check the signature with an
 // embedded public key (reject on mismatch).
 ```
+- The manifest signature is the one signature on Linux you fully control, so it is the
+  first to migrate (playbook Appendix B.2). Default profile: SHA-256 with your existing
+  key. cnsa profile: SHA-384 with ML-DSA-87 or LMS, taken from a vetted cryptography
+  library — never hand-written. Embed an algorithm identifier and room for two public
+  keys so the key can rotate (Appendix B.3 rule 3).
 - Prefer **IMA/EVM** (kernel Integrity Measurement Architecture): the kernel
   appraises file signatures and refuses to exec tampered binaries — OS-enforced.
 - Verify your package's distro signature (the package manager's signed metadata).
@@ -72,6 +83,9 @@ unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_SETPERM, k, 0x0901_0000); }
   PCRs (measured boot + IMA log); the **server** verifies the quote against the
   TPM's endorsement key and an expected-PCR policy before honoring sensitive calls.
 - No verdict logic on the client.
+- The quote is signed by the TPM's attestation key and chains to the TPM maker's
+  endorsement certificate: a vendor-owned trust anchor to list in the report (playbook
+  Appendix B.3 rule 6).
 
 ## C7 — Privilege / environment integrity
 ```rust
@@ -98,9 +112,9 @@ Treat these as fused signals reported to the server, not a single boolean.
 #[no_mangle]
 pub extern "C" fn anti_debug() -> i32 {
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0); }            // block ptrace-attach + core dumps
-    // PTRACE_TRACEME: -1 ⇒ already traced. NB side effect — on success this marks us traced
-    // by our parent, so call it once, early, from a single guard.
-    if unsafe { libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) } == -1 { return 1; }
+    // TracerPid is non-zero while a tracer is attached. Do not "probe" with
+    // ptrace(PTRACE_TRACEME): it makes our parent the tracer, and a traced process stops at
+    // every signal until its tracer resumes it — a shell or service manager never does.
     std::fs::read_to_string("/proc/self/status").ok()
         .and_then(|s| s.lines().find(|l| l.starts_with("TracerPid:"))
             .and_then(|l| l.split_whitespace().nth(1)?.parse::<i32>().ok()))
@@ -120,6 +134,13 @@ pub extern "C" fn anti_debug() -> i32 {
 - In your TLS library's certificate-verification callback, compute the server
   leaf's **SPKI** SHA-256 and compare against pinned values (primary + backup +
   expiry + remote escape hatch). Disable plaintext fallbacks.
+- **Key exchange (playbook Appendix B):** pinning authenticates the server; it does not
+  protect traffic that is being recorded today. Set the minimum protocol to TLS 1.3 and
+  enable a post-quantum or IETF RFC 10024 hybrid group (`X25519MLKEM768`; under the cnsa
+  profile `SecP384r1MLKEM1024` or ML-KEM-1024) in a TLS library that implements it —
+  confirm the group names in that library's documentation. Under the cnsa profile hash
+  the SPKI with SHA-384. Confirm the negotiated group with the handshake test in
+  playbook §5.
 
 ## C12 — Build & deployment hardening (the Linux multiplier)
 Safe Rust subsumes the C stack/FORTIFY mitigations; keep PIE (default), RELRO/now, and a

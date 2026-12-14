@@ -49,11 +49,23 @@ func secureEnclaveKey(tag: String, biometricGated: Bool) throws -> SecKey {
 }
 ```
 
+**Crypto profile (playbook Appendix B).** The key above is P-256 — the only elliptic
+curve the classic Secure Enclave key type offers.
+- *default profile:* keep it.
+- *cnsa profile:* on iOS 26 and later create the key with CryptoKit's Secure Enclave
+  post-quantum types instead: `SecureEnclave.MLDSA87.PrivateKey` for signatures and
+  `SecureEnclave.MLKEM1024.PrivateKey` for key establishment. Confirm the initializer and
+  its access-control parameter in the CryptoKit reference, and keep the same biometric
+  gating. Below iOS 26 there is no CNSA-approved hardware key: keep the P-256 Secure
+  Enclave key and record it as residual risk (Appendix B.3 rule 4).
+- Send the algorithm name with every public key and signature so the server can accept
+  more than one (Appendix B.3 rule 3).
+
 ## C4 — Encrypted storage
 - Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (or
   `...AfterFirstUnlockThisDeviceOnly`); never `kSecAttrAccessibleAlways`.
 - Files: `FileProtectionType.complete`. For bulk data, AES-GCM via CryptoKit with a
-  key wrapped by the Secure Enclave key (C3).
+  256-bit key (`SymmetricKey(size: .bits256)`) wrapped by the Secure Enclave key (C3).
 
 ## C5 — Integrity / anti-tamper
 - Verify the embedded provisioning profile / code-signing state matches a release
@@ -72,6 +84,10 @@ let attestation = try await service.attestKey(keyId, clientDataHash: sha256(chal
 // send (keyId, attestation) to the server; the SERVER verifies with Apple's root,
 // then validates per-request assertions. No verdict logic on device.
 ```
+
+The App Attest key and Apple's attestation chain use Apple's algorithms, and
+`clientDataHash` is SHA-256 by the API's contract: a vendor-owned trust anchor to list in
+the report (playbook Appendix B.3 rule 6).
 
 ## C7 — Jailbreak detection (fused signals, native)
 ```rust
@@ -168,6 +184,15 @@ func urlSession(_ s: URLSession, didReceive ch: URLAuthenticationChallenge,
 }
 ```
 
+**Key exchange (playbook Appendix B).** Pinning authenticates the server; it does not
+protect traffic that is being recorded today. On iOS 26 and later `URLSession` and
+Network framework negotiate quantum-secure (hybrid) TLS by default when the server
+supports it — keep using them and do not embed another TLS stack. Confirm the negotiated
+group with the handshake test in playbook §5. `asn1SPKIHeader(for:)` must cover every key
+type the server may present: when the server certificate moves to a new algorithm, its
+SPKI and therefore its pin change, so ship the new pin as the backup pin first. Under the
+cnsa profile hash the SPKI with SHA-384.
+
 ## C12 — App config / entitlement hardening
 - No `get-task-allow` in release entitlements (blocks debugger attach from the OS).
 - Minimal URL schemes / exported activities; no secrets in `Info.plist`.
@@ -199,7 +224,7 @@ per-guard `exit()`.
 ## C15 — Biometric-gated operations
 - Use the Secure Enclave key created with `.biometryCurrentSet` (C3). The key is
   only usable after `LAContext` evaluates successfully — bind the operation to the
-  key, don't branch on a biometric boolean.
+  key, don't branch on a biometric boolean. The key's algorithm follows the crypto profile (C3, playbook Appendix B).
 
 ## C16 — Anti-leak
 - Cover the window on `applicationWillResignActive` (blank the app-switcher snapshot).

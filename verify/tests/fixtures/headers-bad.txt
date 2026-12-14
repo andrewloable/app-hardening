@@ -1,0 +1,11 @@
+HTTP/1.1 200 OK
+Content-Type: text/html
+X-Powered-By: Express
+Strict-Transport-Security: max-age=300
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Credentials: true
+Set-Cookie: sessionid=FAKE; Path=/
+Set-Cookie: theme=dark; Path=/; Secure
+Set-Cookie: auth_token=FAKE; Path=/; Secure; SameSite=Lax
+Set-Cookie: XSRF-TOKEN=FAKE; Path=/; Secure; SameSite=Lax
+

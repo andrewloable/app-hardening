@@ -21,11 +21,15 @@ controls (code signing, notarization, hardened runtime) that do a lot of the wor
 
 ## C3 — Hardware-backed keys (Secure Enclave on Apple Silicon / T2)
 - Identical Secure Enclave API to iOS (`kSecAttrTokenIDSecureEnclave`, ECC P-256).
+- Crypto profile (playbook Appendix B): as iOS C3. Default profile keeps the P-256 Secure
+  Enclave key. Under the cnsa profile use CryptoKit's `SecureEnclave.MLDSA87` /
+  `SecureEnclave.MLKEM1024` key types where the CryptoKit reference lists them for your
+  macOS deployment target; otherwise keep P-256 and record it as residual risk.
 - On Intel Macs without a T2, fall back to a Keychain key with
   `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and document the weaker guarantee.
 
 ## C4 — Encrypted storage
-- Keychain (this-device-only accessibility) + AES-GCM via CryptoKit keyed from the
+- Keychain (this-device-only accessibility) + AES-GCM (256-bit key) via CryptoKit keyed from the
   Secure Enclave key. Rely on FileVault for full-disk, but never *only* on it.
 - App Sandbox container for data isolation.
 
@@ -90,9 +94,15 @@ pub extern "C" fn being_debugged() -> i32 {
 
 ## C11 — Transport pinning
 - Same `URLSession` SPKI-pinning delegate as iOS (primary + backup pin + expiry).
+- Key exchange (playbook Appendix B): on macOS 26 and later `URLSession` and Network
+  framework negotiate quantum-secure (hybrid) TLS by default when the server supports it.
+  Confirm with the handshake test in playbook §5; under the cnsa profile hash the SPKI
+  with SHA-384.
 
 ## C12 — Distribution & runtime hardening (the macOS multiplier)
 - **Code sign** with a Developer ID and **notarize** the app.
+- Developer ID signing and notarization use Apple's algorithms: a vendor-owned trust
+  anchor to list in the report (playbook Appendix B.3 rule 6).
 - Enable the **Hardened Runtime**; do **not** grant `com.apple.security.get-task-allow`,
   `disable-library-validation`, or `disable-executable-page-protection` in release.
 - Enable **Library Validation** (on by default with hardened runtime) → blocks dylib

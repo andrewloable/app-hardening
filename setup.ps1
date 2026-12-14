@@ -12,7 +12,7 @@
 param(
   [switch]$Project,
   [switch]$Upgrade,
-  [string]$Name = "app-hardening",
+  [ValidatePattern('^[A-Za-z0-9_-][A-Za-z0-9._-]*$')][string]$Name = "app-hardening",
   [string]$Host_ = "claude,codex,gemini,cursor,opencode"
 )
 $ErrorActionPreference = "Stop"
@@ -33,14 +33,15 @@ function Include($file,$line){ New-Item -ItemType File -Force -Path $file -Error
   if(-not (Select-String -Path $file -SimpleMatch $line -Quiet)){ Add-Content $file "`n$line" } }
 
 Write-Host ("app-hardening setup — scope: " + $(if($Project){"project"}else{"global"}) + " — slug: $Name")
-Write-Host "skill source: $REPO`n"
+$ver = if(Test-Path "$REPO\VERSION"){ (Get-Content -Raw "$REPO\VERSION").Trim() } else { "unknown" }
+Write-Host "skill source: $REPO (version $ver)`n"
 
 if(-not $Project){
   if(Has "claude"){   Place $REPO "$HOME\.claude\skills\$Name";            Write-Host "  claude   -> ~\.claude\skills\$Name" }
   if(Has "codex"){    Place $REPO "$HOME\.codex\skills\$Name";             Write-Host "  codex    -> ~\.codex\skills\$Name" }
   if(Has "opencode"){ Place $REPO "$HOME\.config\opencode\skill\$Name";    Write-Host "  opencode -> ~\.config\opencode\skill\$Name" }
   if(Has "gemini"){   Include "$HOME\.gemini\GEMINI.md" "@$HOME\.claude\skills\$Name\GEMINI.md  # app-hardening skill"; Write-Host "  gemini   -> pointer added to ~\.gemini\GEMINI.md" }
-  if(Has "cursor"){   Write-Host "  cursor   -> global rules are settings-based; run with -Project per repo, or paste agents\cursor\$Name.mdc into Cursor Settings -> Rules" }
+  if(Has "cursor"){   Write-Host "  cursor   -> global rules are settings-based; run with -Project per repo, or paste agents\cursor\app-hardening.mdc into Cursor Settings -> Rules" }
 } else {
   $canon = ".claude\skills\$Name"
   Place $REPO $canon; Write-Host "  vendored -> $canon  (commit this)"
@@ -48,9 +49,9 @@ if(-not $Project){
   if(Has "claude"){   Write-Host "  claude   -> $canon (auto-discovered)" }
   if(Has "codex"){    Place $canon ".agents\skills\$Name"; Include "AGENTS.md" "See ./$canon/AGENTS.md for the app-hardening skill."; Write-Host "  codex    -> .agents\skills\$Name + AGENTS.md pointer" }
   if(Has "opencode"){ New-Item -ItemType Directory -Force .opencode\agent | Out-Null
-                      (Get-Content "$REPO\agents\opencode\$Name.md") -replace '`references/', "``$ref/" | Set-Content ".opencode\agent\$Name.md"; Write-Host "  opencode -> .opencode\agent\$Name.md" }
+                      (Get-Content "$REPO\agents\opencode\app-hardening.md") -replace '`references/', "``$ref/" | Set-Content ".opencode\agent\$Name.md"; Write-Host "  opencode -> .opencode\agent\$Name.md" }
   if(Has "cursor"){   New-Item -ItemType Directory -Force .cursor\rules | Out-Null
-                      (Get-Content "$REPO\agents\cursor\$Name.mdc") -replace '\.\./\.\./references', $ref | Set-Content ".cursor\rules\$Name.mdc"; Write-Host "  cursor   -> .cursor\rules\$Name.mdc" }
+                      (Get-Content "$REPO\agents\cursor\app-hardening.mdc") -replace '\.\./\.\./references', $ref | Set-Content ".cursor\rules\$Name.mdc"; Write-Host "  cursor   -> .cursor\rules\$Name.mdc" }
   if(Has "gemini"){   Include "GEMINI.md" "@$canon/GEMINI.md  # app-hardening skill"; Write-Host "  gemini   -> GEMINI.md pointer" }
   Write-Host "`n  next: git add .claude .agents .cursor .opencode AGENTS.md GEMINI.md ; git commit -m 'add app-hardening skill'"
 }

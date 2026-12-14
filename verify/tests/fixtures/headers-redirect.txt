@@ -1,0 +1,15 @@
+HTTP/1.1 301 Moved Permanently
+Location: https://www.example.com/
+X-Powered-By: Express
+Set-Cookie: sessionid=FAKE; Path=/
+
+HTTP/2 200
+content-type: text/html; charset=utf-8
+strict-transport-security: max-age=63072000; includeSubDomains
+content-security-policy: default-src 'self'; script-src 'nonce-FAKE' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+x-content-type-options: nosniff
+referrer-policy: strict-origin-when-cross-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+cross-origin-opener-policy: same-origin
+set-cookie: __Host-session=FAKE; Path=/; Secure; HttpOnly; SameSite=Lax
+

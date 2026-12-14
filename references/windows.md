@@ -10,6 +10,9 @@ services (CNG, DPAPI, TPM, Windows Hello, Authenticode, process-mitigation polic
 - **.NET:** ship Release, trimmed/AOT where possible; run an IL obfuscator
   (rename + control-flow + string encryption) as a post-build step. Embed no
   plaintext secret strings.
+  The .NET SDK ships no IL obfuscator, so this is the one step in this guide that needs a
+  tool from outside the Windows SDK. The skill names none: pick one, pin its version, and
+  keep its config in the repo.
 - **Native (Rust `cdylib`):** `[profile.release]` `opt-level = 3`, `lto = true`,
   `panic = "abort"`, `strip = "symbols"`; don't ship the PDB.
 
@@ -34,6 +37,17 @@ using var key = CngKey.Create(CngAlgorithm.ECDsaP256, "app_signing_key", cngPara
 Use the key by handle; it never leaves the TPM. Attest provenance to the server
 where the platform supports TPM key attestation.
 
+**Crypto profile (playbook Appendix B).** `ECDsaP256` above is the default profile.
+- *cnsa profile:* Windows exposes ML-DSA and ML-KEM through CNG (Windows 11 24H2 and
+  later, Windows Server 2025) and .NET 10 (`MLDsa`, `MLKem`; check `IsSupported` at run
+  time), but treat them as **software** keys: do not assume the TPM-backed Platform Crypto
+  Provider can hold one unless you confirm it on the target hardware. Keep the long-term
+  key in the TPM and raise it to P-384 (`CngAlgorithm.ECDsaP384`, `Length` 384) where the
+  TPM supports that curve; catch the creation failure, fall back to P-256, and record the
+  result as residual risk (Appendix B.3 rule 4).
+- Send the algorithm name with every public key and signature so the server can accept
+  more than one (Appendix B.3 rule 3).
+
 ## C4 — Encrypted storage (DPAPI / TPM-wrapped)
 ```csharp
 // DPAPI: tied to the user/machine, no key handling by you
@@ -42,7 +56,7 @@ byte[] sealed_ = ProtectedData.Protect(plaintext, optionalEntropy,
 byte[] opened  = ProtectedData.Unprotect(sealed_, optionalEntropy,
                                          DataProtectionScope.CurrentUser);
 ```
-For higher assurance, wrap an AES-GCM data key with the TPM key (C3) and store the
+For higher assurance, wrap an AES-256-GCM data key with the TPM key (C3) and store the
 wrapped key + ciphertext. Never store plaintext secrets in files/registry/config.
 
 ## C5 — Self signature verification (Authenticode, anti-tamper)
@@ -58,6 +72,11 @@ bool SelfSignatureValid(string expectedThumbprint) {
 ```
 Call `WinVerifyTrust` (WinTrust.dll) for the full signature/chain validity, then pin
 the signer thumbprint to reject re-signed copies. Pair with C6.
+
+`Thumbprint` is a SHA-1 digest of the certificate. Under the cnsa crypto profile compare
+`cert.GetCertHashString(HashAlgorithmName.SHA384)` instead. Authenticode itself uses the
+algorithm of your code-signing certificate and its issuer — a vendor-owned trust anchor
+to list in the report (playbook Appendix B.3 rule 6).
 
 ## C6 — Attestation
 - Use **TPM-based device health attestation** (Windows attestation flow / your MDM
@@ -118,6 +137,14 @@ var handler = new HttpClientHandler {
 ```
 Primary + backup SPKI pin + expiry + remote escape hatch, same discipline as mobile.
 
+**Key exchange (playbook Appendix B).** Pinning authenticates the server; it does not
+protect traffic that is being recorded today. Prefer TLS 1.3: set `handler.SslProtocols`
+to `SslProtocols.Tls13`, adding `Tls12` only while you still support a Windows version
+without TLS 1.3. Let the OS TLS stack negotiate a post-quantum hybrid group (IETF RFC
+10024) where Windows and the server both offer it — do not bundle another TLS stack to
+get it. Confirm the negotiated group with the handshake test in playbook §5. Under the
+cnsa profile hash the SPKI with `SHA384.HashData` instead of `SHA256.HashData`.
+
 ## C12 — Process & build hardening (the Windows multiplier)
 - **Authenticode-sign** all binaries; ship via a trusted channel (SmartScreen reputation).
 - Compiler/linker mitigations: `/GS`, `/guard:cf` (Control Flow Guard),
@@ -166,6 +193,8 @@ var result = await KeyCredentialManager.RequestCreateAsync(
 // The credential is bound to Windows Hello; signing requires user presence.
 // Bind the sensitive operation to a signature from this key, not to a boolean.
 ```
+The Windows Hello key's algorithm is chosen by the OS: list it in the crypto inventory as
+platform-owned (playbook Appendix B.3 rule 6).
 
 ## C16 — Anti-leak
 - Strip secrets/PII from logs and crash dumps (`WerRegisterExcludedMemoryBlock` for

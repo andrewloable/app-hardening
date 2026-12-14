@@ -5,11 +5,21 @@ The single source of truth for this skill. Platform entry guides
 concrete OS-native code. Agent entry files (`SKILL.md`, `AGENTS.md`,
 `GEMINI.md`, the Cursor and OpenCode definitions) all route here.
 
+**Web apps** (browser front ends and SPAs, their HTTP backends, and Electron/WebView
+shells) use a separate control set, **W1–W16**, defined in `web.md`: C5–C10 and C13 below
+have no browser equivalent, and the main web controls (CSP, CSRF, XSS, CORS, server-side
+authorization) have no `Cn`. `web-frameworks.md` says where each `Wn` lives in the common
+front-end and back-end frameworks. The workflow (§0), the golden rule and the report (§7)
+apply to both.
+
 > **Scope & principle.** This implements a layered Runtime Application
 > Self-Protection (RASP) + hardening posture using **only first-party OS/SDK
 > primitives and original code**. No third-party or commercial protection
 > product is required, named, or assumed. Every technique below is a
 > well-established, publicly-documented platform capability.
+> Two build-time tools are the exception: Windows C1 for .NET needs an IL obfuscator, which
+> the .NET SDK does not ship, and the Android guide builds its Rust library with the community
+> `cargo-ndk` helper (an NDK-only alternative is given there).
 >
 > **Golden rule:** client-side hardening *raises cost and buys time* — it does
 > not prevent a determined attacker on a controlled device. Real trust
@@ -24,7 +34,9 @@ concrete OS-native code. Agent entry files (`SKILL.md`, `AGENTS.md`,
    report which controls C1–C16 are present / partial / missing, and baseline the gap.
 1. **Detect** the target: platform(s), language/framework, build system, and
    whether a backend exists that can verify attestation.
-2. **Tier** the app by sensitivity (§4) → pick the control set.
+   For a web target switch to `web.md` and work by `Wn` id; for a native shell around
+   web content use both.
+2. **Tier** the app by sensitivity (§4) → pick the control set, and pick the **crypto profile** (Appendix B.1: default or cnsa).
 3. **Implement** each *missing/partial* control using the matching platform guide.
    Wire every guard into the one **threat event bus** (§3), not scattered `if` checks.
 4. **Centralize response** through the **threat policy** (§3) — one place decides
@@ -34,6 +46,7 @@ concrete OS-native code. Agent entry files (`SKILL.md`, `AGENTS.md`,
 6. **Verify** every layer — run the harness (`verify/verify.sh` on macOS/Linux,
    `verify/verify.ps1` on Windows) against the build; wire it into CI so a regression
    fails the build. It implements the §5 matrix.
+   Web targets: `--platform web` / `-Platform web` (matrix in `web.md`).
 7. **Re-assess** (step 0 again) to confirm coverage, then **write the report** to
    `app-hardening-report.md` using the template in §7 — actions taken, before/after
    coverage, verification results, residual risk, and rotation/expiry duties.
@@ -63,7 +76,7 @@ controls — abstracted here because the choice is yours, not this skill's:
 - **Selection criteria (vendor-neutral):** covers root/JB + emulator + debugger +
   hooking + integrity + attestation; supports your platforms and UI framework; signs
   threat verdicts so the **server** verifies them; receives frequent updates; license
-  fits your distribution; doesn't exfiltrate user data.
+  fits your distribution; doesn't exfiltrate user data; the vendor states which cryptographic algorithms it uses and its post-quantum plan (Appendix B.3 rule 6).
 - **Wire it the same way:** route its callbacks into the one threat bus (§3) and the
   one policy — it replaces the *detection* of C7–C10, not the architecture, and **not**
   the server-side attestation gating, which stays mandatory.
@@ -87,6 +100,7 @@ controls — abstracted here because the choice is yours, not this skill's:
 | Run on rooted/jailbroken/VM | Privilege frameworks, emulators | C7 root/JB detection, C8 VM detection, C6 attestation |
 | Live RE / key dump | Debugger, instrumentation, memory dump | C9 anti-debug, C10 anti-hook, integrity-gated secrets |
 | Intercept traffic | MITM proxy, rogue CA | C11 transport pinning |
+| Decrypt recorded traffic later | Record TLS sessions now, break the key exchange later | C11 post-quantum / hybrid key exchange (Appendix B) |
 | Weak app config | Backups, exported components, cleartext | C12 config hardening |
 | Shoulder-surf / capture UI | Screenshot, screen record, overlay | C13 capture/overlay protection |
 | Steal data at rest | Pull files, OS backup | C4 encrypted storage, C12 backup exclusion |
@@ -111,17 +125,17 @@ in the platform guides under the same Cn id.
 
 ### C3 — Key protection (hardware-backed, no static keys)
 - **What:** Keys never appear as constants; they live in a hardware-isolated, non-exportable key store and are used by handle.
-- **How:** Generate keys in the OS hardware key store (secure element / TEE / TPM / Secure Enclave); use auth-binding where supported; attest key provenance to the server.
+- **How:** Generate keys in the OS hardware key store (secure element / TEE / TPM / Secure Enclave); use auth-binding where supported; attest key provenance to the server. Choose the algorithm by crypto profile (Appendix B.3 rule 4) and store an algorithm identifier with every public key and signature.
 - **Anti-pattern:** Hardcoded keys, keys in assets, or hand-rolled white-box crypto. The hardware key store is the answer.
 
 ### C4 — Encrypted local storage
 - **What:** Sensitive data at rest is encrypted with a hardware-backed key; secrets are not world-readable.
-- **How:** OS data-protection APIs + an AEAD (AES-GCM/ChaCha20-Poly1305) keyed from the hardware store.
+- **How:** OS data-protection APIs + an AEAD with a 256-bit key (AES-256-GCM; ChaCha20-Poly1305 is acceptable in the default profile only) keyed from the hardware store.
 - **Anti-pattern:** Plaintext prefs/files; reversible "encoding."
 
 ### C5 — Anti-tamper / anti-repackaging (self integrity)
 - **What:** App verifies its own code signature / package integrity at runtime; refuses to run if altered or re-signed.
-- **How:** Read and compare the running binary's signing identity against a pinned value; verify resource/checksum integrity.
+- **How:** Read and compare the running binary's signing identity against a pinned value; verify resource/checksum integrity. Signatures and digests you own (signed manifests, update packages) follow Appendix B.2.
 - **Anti-pattern:** Trusting the client check alone — pair with C6.
 
 ### C6 — Remote attestation (server-anchored trust)
@@ -151,7 +165,7 @@ in the platform guides under the same Cn id.
 
 ### C11 — Transport security (pinning)
 - **What:** Only the intended server's key chain is trusted; no cleartext.
-- **How:** Pin the server's public-key (SPKI) hash; disable cleartext; declare a strict transport policy. **Always ship a backup pin + expiry + a remote-config escape hatch.**
+- **How:** Pin the server's public-key (SPKI) hash; disable cleartext; declare a strict transport policy. **Always ship a backup pin + expiry + a remote-config escape hatch.** Require TLS 1.3 and a post-quantum or hybrid key exchange wherever the client stack and the server both offer it (Appendix B) — pinning authenticates the server; it does not protect traffic recorded today.
 - **Anti-pattern:** Pinning a leaf cert with no backup (self-inflicted outage when it rotates); trusting user-added CAs in release.
 
 ### C12 — App configuration hardening
@@ -215,12 +229,25 @@ interface ThreatPolicy:
 | **T2 — standard** | Accounts, personal data | T1 + C3, C4, C5, C7, C13, C14, C15 |
 | **T3 — high** | Payments, health, identity | T2 + C2, C6, C8, C9, C10, full §3 policy, server attestation gating |
 
+**C11 at T1.** C11 is in the T1 set because a content or marketing app still calls a server.
+A T1 app that makes no network calls at all has nothing to pin. That is the only case the
+harness flag `--tier 1` (`-Tier 1` in PowerShell) is for: with it a missing pin is reported
+as WARN instead of FAIL. For a T1 app that does call a server, treat that WARN as a failure.
+
 Do not exceed the tier the data warrants. Add C2/native and C9/C10 only at T3 or
 when a real threat model calls for it.
+
+Web control sets per tier (W1–W16) are in `web.md` → Sensitivity tiers.
+
+The **crypto profile** (Appendix B.1) is a separate choice from the tier: a T1 app sold
+into a government system may need the cnsa profile, and a T3 consumer payments app
+normally stays on the default profile. Record both in the report (§7).
 
 ---
 
 ## 5. Verification matrix (wire into CI)
+
+Web targets: the W1–W16 matrix is in `web.md` → Verification matrix. Native controls:
 
 | Control | Test that must pass |
 |---|---|
@@ -233,10 +260,12 @@ when a real threat model calls for it.
 | C9 | Attach a debugger → compromised verdict |
 | C10 | Inject a hooking framework / unexpected module → detected |
 | C11 | MITM with a device-trusted rogue CA → connection fails; legit traffic works |
+| C11 (key exchange) | Handshake with the production endpoint → TLS 1.3 and, where both sides offer it, a post-quantum or RFC 10024 hybrid group is negotiated |
 | C12 | Manifest/metadata audit → debug off, backups excluded, no broad exports, mitigations on |
 | C13 | Screenshot/record a protected screen → blank/blocked |
 | C15 | Invoke gated op without biometric → key unusable, op blocked |
 | C16 | Scan logs/crash dumps/recents → no secrets/PII |
+| Appendix B | Crypto inventory filled in (`assess.md`); under the cnsa profile the harness run with `--crypto-profile cnsa` (`-CryptoProfile cnsa` on Windows) reports no FAIL |
 
 ---
 
@@ -256,6 +285,9 @@ when a real threat model calls for it.
 - **Respect privacy & store policy.** Telemetry must be privacy-safe; detection
   must not exfiltrate user data; capture-blocking and device checks must not
   break accessibility or legitimate enterprise/QA environments.
+- **Post-quantum is a migration, not a switch.** Hardware key stores and vendor trust
+  chains move on the vendor's schedule. Keep the hardware key, keep the algorithm
+  replaceable, and record what you could not change (Appendix B).
 
 ---
 
@@ -269,6 +301,7 @@ skill did and what the owner still owes — fill every section; write `—` wher
 
 - Date: <YYYY-MM-DD>   Platform(s): <…>   Framework/build: <…>   Tier: <1–3, §4>
 - Backend verifies attestation: <yes/no>   Verify harness: <pass/warn/fail counts>
+- Crypto profile: <default/cnsa> — decided by: <who>, reason: <why (Appendix B.1)>
 
 ## Coverage (before → after)
 | Cn | Control | Before | After | MASVS |
@@ -288,13 +321,26 @@ MASVS score before → after: <e.g. RESILIENCE 0.4 → 0.9, STORAGE 0.5 → 1.0>
 ## Residual risk
 - <controls deferred, why; on-device verdicts still bypassable in isolation; etc.>
 
+## Crypto inventory (Appendix B)
+| Use | Algorithm | Where (file:line) | Controlled by | CNSA status | Plan |
+|-----|-----------|-------------------|---------------|-------------|------|
+| C3 signing key | ECDSA P-256 (hardware) | <path:line> | app | not approved | <e.g. ML-DSA-87 once the minimum OS allows> |
+| C6 attestation chain | <vendor's algorithm> | — | vendor | vendor-owned | <vendor asked on YYYY-MM-DD> |
+| …   | …         | …                 | …             | …           | …    |
+
 ## Rotation & expiry duties (owner action)
 - TLS pins: <primary/backup, expiry date, escape-hatch location>
 - Keys / attestation roots: <what rotates, when>
+- Post-quantum migration: <which keys, pins and signatures move, to what, and the trigger (OS version, server support)>
 ```
 
 Keep it factual — no security theater. "Present" claims must cite file:line (same bar as
 `assess.md`). If a control was skipped because the tier didn't warrant it, say so here.
+
+**Web runs:** use `Wn` ids in the Coverage table and head its last column `ASVS` (the
+ASVS 5.0 chapter from `web.md`); report the score per ASVS chapter; and under "Rotation
+& expiry duties" list the HSTS max-age / preload status, the owner of the CSP report
+endpoint, and the rotation of session and CSRF secrets in place of TLS pins.
 
 ---
 
@@ -329,3 +375,75 @@ the nearest standard reference.)
 category for a MASVS-RESILIENCE / -STORAGE / -CRYPTO / -NETWORK / -AUTH / -PLATFORM
 coverage score. MASTG test IDs are referenced by area (not pinned numbers) because the
 MASTG test catalogue is periodically renumbered — confirm current IDs at mas.owasp.org.
+
+Web controls (W1–W16) map to OWASP **ASVS 5.0** chapters instead — see `web.md` → ASVS 5.0
+mapping.
+
+---
+
+## Appendix B — Cryptographic profiles & post-quantum readiness
+
+**Source.** NSA Cybersecurity Advisory PP-26-4956, *Immediate Actions to Push Toward
+Post-Quantum* (December 2026, v1.0), and the CNSA 2.0 / CNSA 1.0 tables from CNSS Policy 15
+in its appendix. The advisory binds owners, operators and vendors of **National Security
+Systems (NSS)**; for every other app it is guidance. Two of its reasons apply to everyone:
+encrypted traffic recorded today can be decrypted once the capability exists, and hardware
+roots of trust are hard or impossible to change after they ship.
+
+### B.1 Pick a profile (and record it in the report, §7)
+
+| Profile | Use when | Rule |
+|---|---|---|
+| **default** | Every app, unless the next row applies | Hardware-backed keys first (C3), even where the hardware only offers P-256. Apply B.3. |
+| **cnsa** | The app is, or is sold into, an NSS, defence or government system; a contract or policy cites CNSA 2.0; or the owner states the data needs long-term protection | Use the CNSA 2.0 column of B.2. Where a platform cannot do that, use the CNSA 1.0 column and record the gap as residual risk. Apply B.3. |
+
+Do not choose the cnsa profile silently and do not skip it silently: ask the owner, then
+write the answer and the reason in the report.
+
+### B.2 Algorithms per profile
+
+| Function | default profile | cnsa profile — target (CNSA 2.0) | cnsa profile — interim (CNSA 1.0), only where the target is unavailable |
+|---|---|---|---|
+| Symmetric encryption | AES-256-GCM (ChaCha20-Poly1305 acceptable) | AES-256 | AES-256 |
+| Key establishment | ECDH P-256 or X25519; a hybrid group where the stack offers one | ML-KEM-1024 (FIPS 203) | ECDH P-384; DH or RSA of at least 3072 bits |
+| Digital signatures | ECDSA P-256 in hardware | ML-DSA-87 (FIPS 204) | ECDSA P-384; RSA of at least 3072 bits |
+| Hash | SHA-256 or stronger | SHA-384 or SHA-512 | SHA-384 |
+| Software / firmware signing you control | platform signing | ML-DSA-87, or LMS / XMSS (NIST SP 800-208; LMS SHA-256/192 recommended) | ECDSA P-384; RSA of at least 3072 bits |
+| TLS | TLS 1.3 (TLS 1.2 is the floor) | TLS 1.3 with ML-KEM-1024 key establishment | TLS 1.3 with an RFC 10024 hybrid group or ECDH P-384; TLS 1.2 with CNSA 1.0 algorithms only where TLS 1.3 is impossible |
+
+Hybrid TLS key agreement follows IETF RFC 10024, which defines `X25519MLKEM768`,
+`SecP256r1MLKEM768` and `SecP384r1MLKEM1024`. Under the cnsa profile prefer
+`SecP384r1MLKEM1024`: both halves are CNSA-sized.
+
+**Not approved in CNSA 2.0 or CNSA 1.0** (the advisory's inventory list): DSA; elliptic
+curves other than P-384 or P-521 for ECDH or ECDSA, which rules out **P-256** and
+**X25519**; EdDSA, which rules out **Ed25519**; deprecated Diffie-Hellman groups;
+pairing-based cryptography; RSA or DH below 3072 bits.
+
+### B.3 Rules for every profile
+
+1. **Inventory first.** List every use of public-key cryptography (key establishment,
+   signatures, certificates and pins, code signing, attestation) with its algorithm and
+   whether the app or a vendor controls it. Use `assess.md` → "Crypto inventory".
+2. **TLS 1.3, with post-quantum or hybrid key exchange where the client stack and the
+   server both offer it** (C11). This is the one item that protects data being recorded
+   today; pinning does not.
+3. **Crypto agility.** Never hard-code one algorithm into a stored or transmitted format.
+   Carry an algorithm identifier with every public key, signature, wrapped key and
+   ciphertext. The server accepts more than one algorithm, so clients migrate without a
+   flag day. Key rotation is a routine, tested path.
+4. **Hardware before algorithm.** Order of preference for a long-term private key (C3,
+   C15): (a) a post-quantum key in the hardware key store; (b) the strongest classical key
+   the hardware offers (P-384 where supported); (c) the hardware's P-256 key, recorded as
+   residual risk under the cnsa profile. Do **not** move a long-term private key into
+   software to get a stronger algorithm unless the owner decides so in writing.
+5. **Platform or vetted implementations only.** Post-quantum algorithms come from the OS
+   cryptography API or the TLS stack. Never hand-write ML-KEM, ML-DSA, LMS or XMSS (§6).
+6. **Vendor-owned trust anchors are residual risk.** Store code signing, platform
+   attestation chains (C5, C6) and hardware roots of trust use the vendor's algorithms.
+   List each one in the report with its current algorithm and ask the vendor for its
+   post-quantum plan.
+
+Platform guides give, under C3 and C11, what each OS offers today. Out of scope for this
+skill: running certificate authorities, network isolation, and live traffic detection
+(advisory actions 3 and 6) — those belong to the server and network owners.

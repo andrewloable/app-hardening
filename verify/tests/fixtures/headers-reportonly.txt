@@ -1,0 +1,5 @@
+HTTP/2 200
+strict-transport-security: max-age=63072000
+content-security-policy-report-only: default-src 'self'
+x-content-type-options: nosniff
+

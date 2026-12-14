@@ -1,0 +1,3 @@
+# Deliberately insecure fixture for verify/tests/run.sh. Nothing here is real.
+framework:
+    csrf_protection: false
