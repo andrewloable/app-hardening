@@ -51,7 +51,9 @@ func secureEnclaveKey(tag: String, biometricGated: Bool) throws -> SecKey {
 
 **Crypto profile (playbook Appendix B).** The key above is P-256 — the only elliptic
 curve the classic Secure Enclave key type offers.
-- *default profile:* keep it.
+- *default profile:* keep it, and record it in the crypto inventory with a dated plan:
+  P-256 is deprecated (Appendix B.4). On iOS 26 and later the post-quantum Secure Enclave
+  key types below are the better choice in this profile too (Appendix B.3 rule 4).
 - *cnsa profile:* on iOS 26 and later create the key with CryptoKit's Secure Enclave
   post-quantum types instead: `SecureEnclave.MLDSA87.PrivateKey` for signatures and
   `SecureEnclave.MLKEM1024.PrivateKey` for key establishment. Confirm the initializer and

@@ -1,0 +1,92 @@
+# Crypto names the harness must (or must not) report under the default profile. Read by both
+# verify/selftest.sh and verify/selftest.ps1, so the two harnesses cannot drift apart.
+# One case per line: <want><TAB><source line>. want: dsa dh pairing tiny = FAIL, p256 c25519 curve = WARN,
+# clean = none of them.
+dsa	KeyPairGenerator.getInstance("DSA")
+dsa	Signature.getInstance("SHA1withDSA")
+dsa	HostKeyAlgorithms +ssh-dss
+dh	ike=aes128-sha1-modp768
+dh	ike=aes128-sha1-modp1024
+dh	ike=aes128-sha1-modp1536
+dh	esp=aes256-sha256-modp2048s224
+dh	esp=aes256-sha256-modp2048s256
+dh	SaProposal.DH_GROUP_1024_BIT_MODP
+dh	DH *dh = DH_get_1024_160();
+dh	DH *dh = DH_get_2048_224();
+dh	DH *dh = DH_get_2048_256();
+dh	KexAlgorithms diffie-hellman-group1-sha1
+dh	set dh-group 22
+dh	set dh-group 1
+dh	set dh-group 2
+dh	set dh-group 23
+dh	dhgroup=24
+dh	dh_group: 5
+dh	vpn.diffieHellmanGroup = .group1
+pairing	use ark_bn254::Bn254;
+pairing	call the alt_bn128 precompile
+pairing	import "golang.org/x/crypto/bn256"
+pairing	curve: "BLS12-381"
+pairing	use ark_bls12_377::Fr;
+pairing	let ok = Groth16::verify(&vk, &inputs, &proof);
+pairing	commit = KZG.commit(blob)
+pairing	let e = bilinear_pairing(p, q)
+pairing	a pairing-friendly curve
+tiny	namedCurve: "P-192"
+tiny	ssh key type nistp192
+tiny	openssl ecparam -name prime192v1
+tiny	ECGenParameterSpec("secp112r1")
+tiny	ECGenParameterSpec("secp128r1")
+tiny	ECGenParameterSpec("secp160k1")
+tiny	ECGenParameterSpec("secp192k1")
+tiny	ECGenParameterSpec("sect113r1")
+tiny	ECGenParameterSpec("sect131r1")
+tiny	ECGenParameterSpec("sect163r2")
+tiny	ECGenParameterSpec("sect193r1")
+tiny	ecdsa-sha2-nistk163
+tiny	ECCurve.NamedCurves.brainpoolP160r1
+tiny	brainpoolP192t1
+p256	ECGenParameterSpec("secp256r1")
+p256	openssl ecparam -name prime256v1
+p256	crypto.subtle.generateKey({name: "ECDSA", namedCurve: "P-256"})
+p256	ECDsa.Create(ECCurve.NamedCurves.nistP256)
+p256	let k = P256.Signing.PrivateKey()
+curve	ECDSA_do_sign with secp256k1
+curve	use k256::ecdsa::SigningKey;
+curve	ECGenParameterSpec("secp224r1")
+curve	ECGenParameterSpec("secp224k1")
+curve	case "P-224": return elliptic.P224()
+curve	ECCurve.NamedCurves.brainpoolP256r1
+curve	openssl ecparam -name brainpoolP384r1
+curve	brainpoolP224r1
+curve	brainpoolP320r1
+curve	brainpoolP512r1
+curve	ECGenParameterSpec("sect233r1")
+curve	ECGenParameterSpec("sect239k1")
+curve	ECGenParameterSpec("sect283k1")
+curve	openssl ecparam -name prime239v1
+curve	ecdsa-sha2-nistb233
+curve	NIST K-283
+c25519	ssh-keygen -t ed25519
+c25519	x25519-dalek = "2"
+c25519	let k = Curve25519.Signing.PrivateKey()
+clean	let key = try SecureEnclave.MLDSA87.PrivateKey()
+clean	alg = "ML-DSA-87"
+clean	Signature.getInstance("SHA384withECDSA")
+clean	// Signature.getInstance("SHA256withDSA")
+clean	KexAlgorithms diffie-hellman-group14-sha256
+clean	KexAlgorithms diffie-hellman-group16-sha512
+clean	set dh-group 20
+clean	dhgroup=14
+clean	ike=aes256-sha384-modp3072
+clean	vpn.diffieHellmanGroup = .group14
+clean	startBluetoothPairing(device)
+clean	let keySize = 192 // AES-192
+clean	meet in room B-163
+clean	let buildP192x = 1
+clean	let gpioPin = P192;
+clean	static const uint32_t K256[64] = {
+clean	ECGenParameterSpec("secp384r1")
+clean	ECGenParameterSpec("secp521r1")
+clean	namedCurve: "P-384"
+clean	groups = X25519MLKEM768:SecP256r1MLKEM768
+clean	ssl_ecdh_curve SecP384r1MLKEM1024:secp384r1;

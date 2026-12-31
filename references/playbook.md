@@ -165,7 +165,7 @@ in the platform guides under the same Cn id.
 
 ### C11 — Transport security (pinning)
 - **What:** Only the intended server's key chain is trusted; no cleartext.
-- **How:** Pin the server's public-key (SPKI) hash; disable cleartext; declare a strict transport policy. **Always ship a backup pin + expiry + a remote-config escape hatch.** Require TLS 1.3 and a post-quantum or hybrid key exchange wherever the client stack and the server both offer it (Appendix B) — pinning authenticates the server; it does not protect traffic recorded today.
+- **How:** Pin the server's public-key (SPKI) hash; disable cleartext; declare a strict transport policy. **Always ship a backup pin + expiry + a remote-config escape hatch.** Require TLS 1.3 and a post-quantum or hybrid key exchange (Appendix B.3 rule 2: a classical-only endpoint is recorded with a dated plan) — pinning authenticates the server; it does not protect traffic recorded today.
 - **Anti-pattern:** Pinning a leaf cert with no backup (self-inflicted outage when it rotates); trusting user-added CAs in release.
 
 ### C12 — App configuration hardening
@@ -260,12 +260,12 @@ Web targets: the W1–W16 matrix is in `web.md` → Verification matrix. Native 
 | C9 | Attach a debugger → compromised verdict |
 | C10 | Inject a hooking framework / unexpected module → detected |
 | C11 | MITM with a device-trusted rogue CA → connection fails; legit traffic works |
-| C11 (key exchange) | Handshake with the production endpoint → TLS 1.3 and, where both sides offer it, a post-quantum or RFC 10024 hybrid group is negotiated |
+| C11 (key exchange) | Handshake with the production endpoint → TLS 1.3 and a post-quantum or RFC 10024 hybrid group is negotiated; a classical-only result is recorded in the crypto inventory |
 | C12 | Manifest/metadata audit → debug off, backups excluded, no broad exports, mitigations on |
 | C13 | Screenshot/record a protected screen → blank/blocked |
 | C15 | Invoke gated op without biometric → key unusable, op blocked |
 | C16 | Scan logs/crash dumps/recents → no secrets/PII |
-| Appendix B | Crypto inventory filled in (`assess.md`); under the cnsa profile the harness run with `--crypto-profile cnsa` (`-CryptoProfile cnsa` on Windows) reports no FAIL |
+| Appendix B | Crypto inventory filled in (`assess.md`); the harness reports no FAIL in its crypto inventory and every WARN there has an inventory row with a dated plan; under the cnsa profile run it with `--crypto-profile cnsa` (`-CryptoProfile cnsa` on Windows) |
 
 ---
 
@@ -322,16 +322,16 @@ MASVS score before → after: <e.g. RESILIENCE 0.4 → 0.9, STORAGE 0.5 → 1.0>
 - <controls deferred, why; on-device verdicts still bypassable in isolation; etc.>
 
 ## Crypto inventory (Appendix B)
-| Use | Algorithm | Where (file:line) | Controlled by | CNSA status | Plan |
-|-----|-----------|-------------------|---------------|-------------|------|
-| C3 signing key | ECDSA P-256 (hardware) | <path:line> | app | not approved | <e.g. ML-DSA-87 once the minimum OS allows> |
-| C6 attestation chain | <vendor's algorithm> | — | vendor | vendor-owned | <vendor asked on YYYY-MM-DD> |
-| …   | …         | …                 | …             | …           | …    |
+| Priority | Use | Algorithm | Where (file:line) | Controlled by | CNSA status | Plan |
+|----------|-----|-----------|-------------------|---------------|-------------|------|
+| 2 | C3 signing key | ECDSA P-256 (hardware) | <path:line> | app | not approved | <e.g. ML-DSA key by YYYY-MM-DD, once the minimum OS allows> |
+| 2 | C6 attestation chain | <vendor's algorithm> | — | vendor | vendor-owned | <vendor asked on YYYY-MM-DD> |
+| …  | …   | …         | …                 | …             | …           | …    |
 
 ## Rotation & expiry duties (owner action)
 - TLS pins: <primary/backup, expiry date, escape-hatch location>
 - Keys / attestation roots: <what rotates, when>
-- Post-quantum migration: <which keys, pins and signatures move, to what, and the trigger (OS version, server support)>
+- Post-quantum migration: <in priority order (Appendix B.3 rule 7): which keys, pins and signatures move, to what, by which date, and the trigger (OS version, server support)>
 ```
 
 Keep it factual — no security theater. "Present" claims must cite file:line (same bar as
@@ -383,18 +383,25 @@ mapping.
 
 ## Appendix B — Cryptographic profiles & post-quantum readiness
 
-**Source.** NSA Cybersecurity Advisory PP-26-4956, *Immediate Actions to Push Toward
+**Sources.** (1) NSA Cybersecurity Advisory PP-26-4956, *Immediate Actions to Push Toward
 Post-Quantum* (December 2026, v1.0), and the CNSA 2.0 / CNSA 1.0 tables from CNSS Policy 15
-in its appendix. The advisory binds owners, operators and vendors of **National Security
-Systems (NSS)**; for every other app it is guidance. Two of its reasons apply to everyone:
-encrypted traffic recorded today can be decrypted once the capability exists, and hardware
-roots of trust are hard or impossible to change after they ship.
+in its appendix. (2) The *USG Follow-Up Joint Statement on Post-Quantum Cryptography* of
+30 December 2026 (ODNI, ONCD, NSA, CISA, NIST), which names the algorithms to move first.
+(3) NIST's *Cryptographic Algorithm Transitions* page
+(`csrc.nist.gov/projects/crypto-transitions`), which sets the dates in B.4.
+
+The advisory binds owners, operators and vendors of **National Security Systems (NSS)**.
+The joint statement is addressed to the private sector: it asks industry to move to NIST's
+post-quantum standards and, as an interim step, to algorithms that NIST still approves. Two
+reasons apply to every app: encrypted traffic recorded today can be decrypted once the
+capability exists, and hardware roots of trust are hard or impossible to change after they
+ship.
 
 ### B.1 Pick a profile (and record it in the report, §7)
 
 | Profile | Use when | Rule |
 |---|---|---|
-| **default** | Every app, unless the next row applies | Hardware-backed keys first (C3), even where the hardware only offers P-256. Apply B.3. |
+| **default** | Every app, unless the next row applies | Hardware-backed keys first (C3), even where the hardware only offers P-256. Curves below 384 bits (P-256, X25519, Ed25519, secp256k1) are deprecated (B.4): still allowed from 224 bits up, but every use needs an inventory row with a dated plan, and the harness WARNs on it. Apply B.3. |
 | **cnsa** | The app is, or is sold into, an NSS, defence or government system; a contract or policy cites CNSA 2.0; or the owner states the data needs long-term protection | Use the CNSA 2.0 column of B.2. Where a platform cannot do that, use the CNSA 1.0 column and record the gap as residual risk. Apply B.3. |
 
 Do not choose the cnsa profile silently and do not skip it silently: ask the owner, then
@@ -405,8 +412,8 @@ write the answer and the reason in the report.
 | Function | default profile | cnsa profile — target (CNSA 2.0) | cnsa profile — interim (CNSA 1.0), only where the target is unavailable |
 |---|---|---|---|
 | Symmetric encryption | AES-256-GCM (ChaCha20-Poly1305 acceptable) | AES-256 | AES-256 |
-| Key establishment | ECDH P-256 or X25519; a hybrid group where the stack offers one | ML-KEM-1024 (FIPS 203) | ECDH P-384; DH or RSA of at least 3072 bits |
-| Digital signatures | ECDSA P-256 in hardware | ML-DSA-87 (FIPS 204) | ECDSA P-384; RSA of at least 3072 bits |
+| Key establishment | An RFC 10024 hybrid group (expected). ECDH P-256 or X25519 alone only where the stack or the server cannot do hybrid yet: deprecated, dated plan | ML-KEM-1024 (FIPS 203) | ECDH P-384; DH or RSA of at least 3072 bits |
+| Digital signatures | A post-quantum key in hardware where the OS offers one (B.3 rule 4); otherwise ECDSA P-256 in hardware: deprecated, dated plan | ML-DSA-87 (FIPS 204) | ECDSA P-384; RSA of at least 3072 bits |
 | Hash | SHA-256 or stronger | SHA-384 or SHA-512 | SHA-384 |
 | Software / firmware signing you control | platform signing | ML-DSA-87, or LMS / XMSS (NIST SP 800-208; LMS SHA-256/192 recommended) | ECDSA P-384; RSA of at least 3072 bits |
 | TLS | TLS 1.3 (TLS 1.2 is the floor) | TLS 1.3 with ML-KEM-1024 key establishment | TLS 1.3 with an RFC 10024 hybrid group or ECDH P-384; TLS 1.2 with CNSA 1.0 algorithms only where TLS 1.3 is impossible |
@@ -416,18 +423,33 @@ Hybrid TLS key agreement follows IETF RFC 10024, which defines `X25519MLKEM768`,
 `SecP384r1MLKEM1024`: both halves are CNSA-sized.
 
 **Not approved in CNSA 2.0 or CNSA 1.0** (the advisory's inventory list): DSA; elliptic
-curves other than P-384 or P-521 for ECDH or ECDSA, which rules out **P-256** and
-**X25519**; EdDSA, which rules out **Ed25519**; deprecated Diffie-Hellman groups;
-pairing-based cryptography; RSA or DH below 3072 bits.
+curves other than P-384 or P-521 for ECDH or ECDSA, which rules out **P-256**,
+**X25519**, **P-224**, **secp256k1** and the **Brainpool** curves; EdDSA, which rules out
+**Ed25519**; deprecated Diffie-Hellman groups; pairing-based cryptography; RSA or DH below
+3072 bits.
+
+**Mitigate now, in every profile.** The joint statement of 30 December 2026 calls three of
+these "the most vulnerable": **DSA**; **deprecated Diffie-Hellman groups** — IKE groups 22,
+23 and 24 (RFC 5114) and the MODP groups below 2048 bits (IKE groups 1, 2 and 5); and
+**pairing-based cryptography** (for example the BN254 and BLS12-381 curves, Groth16
+proofs, KZG commitments). Replace them with an approved algorithm now. Where that cannot
+be done at once, take the use off every path an attacker can reach, or wrap it in a layer
+that uses approved cryptography, and record it as residual risk with a date.
+
+**Elliptic curves below 224 bits** (P-192, the 160-bit and 163-bit curves, and smaller) are on
+the same list for a different reason: NIST already disallows P-192, K-163 and B-163 for new
+signatures and key establishment, because they give less than 112 bits of security. The
+harness FAILs on everything on this list in both profiles.
 
 ### B.3 Rules for every profile
 
 1. **Inventory first.** List every use of public-key cryptography (key establishment,
    signatures, certificates and pins, code signing, attestation) with its algorithm and
    whether the app or a vendor controls it. Use `assess.md` → "Crypto inventory".
-2. **TLS 1.3, with post-quantum or hybrid key exchange where the client stack and the
-   server both offer it** (C11). This is the one item that protects data being recorded
-   today; pinning does not.
+2. **TLS 1.3 with post-quantum or hybrid key exchange** (C11), in every profile. This is
+   the one item that protects data being recorded today; pinning does not. Turn it on at
+   every server the owner controls. Where the client stack or a third-party server cannot
+   do it yet, record that endpoint in the inventory as classical-only, with a dated plan.
 3. **Crypto agility.** Never hard-code one algorithm into a stored or transmitted format.
    Carry an algorithm identifier with every public key, signature, wrapped key and
    ciphertext. The server accepts more than one algorithm, so clients migrate without a
@@ -435,7 +457,7 @@ pairing-based cryptography; RSA or DH below 3072 bits.
 4. **Hardware before algorithm.** Order of preference for a long-term private key (C3,
    C15): (a) a post-quantum key in the hardware key store; (b) the strongest classical key
    the hardware offers (P-384 where supported); (c) the hardware's P-256 key, recorded as
-   residual risk under the cnsa profile. Do **not** move a long-term private key into
+   residual risk with a dated plan in every profile. Do **not** move a long-term private key into
    software to get a stronger algorithm unless the owner decides so in writing.
 5. **Platform or vetted implementations only.** Post-quantum algorithms come from the OS
    cryptography API or the TLS stack. Never hand-write ML-KEM, ML-DSA, LMS or XMSS (§6).
@@ -443,6 +465,38 @@ pairing-based cryptography; RSA or DH below 3072 bits.
    attestation chains (C5, C6) and hardware roots of trust use the vendor's algorithms.
    List each one in the report with its current algorithm and ask the vendor for its
    post-quantum plan.
+7. **Order the work.** Give every inventory row a priority and work in that order.
+   **1:** an algorithm on the mitigate-now list (B.2), whatever it protects.
+   **2:** a curve below 384 bits (B.4) in a use where at least one of these holds: it
+   establishes keys for data that must stay confidential for years; it is a long-lived
+   trust anchor or authentication key (code signing, a pinned key, an attestation or root
+   key); it faces the internet; or replacing it takes a hardware change or an app-store
+   release cycle. **3:** every other row that is not approved. Within one priority the
+   higher tier (§4) goes first. A vendor-owned row takes the priority its algorithm would
+   get, or 2 while the vendor has not named the algorithm.
+
+### B.4 Dates (NIST, as published on 30 December 2026)
+
+| When | What changes |
+|---|---|
+| Now | Elliptic curves below 384 bits (P-224, P-256, Ed25519, K-233, B-233, K-283, B-283) are **deprecated**: NIST recommends migrating off them now. P-192, K-163 and B-163 are already **disallowed**, except to verify or recompute for already-protected data. Finite-field Diffie-Hellman with FIPS 186-type parameters is **disallowed**. |
+| After 31 December 2027 | Those curves are **disallowed** for new signatures and new key establishment. Verifying signatures and recomputing keys for information that is already protected stays allowed ("legacy use"). |
+| After 31 December 2028 | RSA, finite-field Diffie-Hellman with safe-prime groups, and curves of 384 bits or more (P-384, P-521) become **deprecated**. |
+| After 31 December 2032 | Quantum-vulnerable public-key algorithms are planned to be **disallowed** in general. |
+
+NIST revises that page as research moves: read it again before you quote a date in a report.
+What the dates mean for this appendix:
+
+- **The cnsa interim column of B.2 has an end date.** P-384 and RSA of 3072 bits or more
+  are deprecated after 31 December 2028. They are a stop on the way to CNSA 2.0, not a target.
+- **Interim for the default profile** means an algorithm NIST still lists as acceptable, not
+  CNSA 1.0.
+- **Hybrids stay usable.** After a curve is disallowed, NIST still allows it as one input
+  to a hybrid key establishment (for example with ML-KEM), or as one part of a dual
+  signature, as long as the other part is approved.
+- **X25519, secp256k1 and the Brainpool curves are not in NIST's tables.** Treat them, at
+  every size, like the curves below 384 bits: the joint statement covers every prime-field
+  curve other than P-384 and P-521.
 
 Platform guides give, under C3 and C11, what each OS offers today. Out of scope for this
 skill: running certificate authorities, network isolation, and live traffic detection

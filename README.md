@@ -109,10 +109,14 @@ need `bundletool` — each **SKIPs with guidance** when the tool is absent, so C
 Local-only app with no network? Add `--tier 1` (`-Tier 1` on Windows) so a missing TLS pin
 WARNs instead of FAILing.
 
+The crypto inventory (playbook Appendix B) FAILs in every profile on DSA, deprecated
+Diffie-Hellman groups, pairing-based cryptography and curves below 224 bits (P-192 and
+older), and WARNs on every other curve it knows by name except P-384 and P-521 (P-256,
+Curve25519, secp256k1, P-224, Brainpool, and the 233-bit to 283-bit legacy curves).
 Building for a government or defence customer? Add `--crypto-profile cnsa`
-(`-CryptoProfile cnsa` on Windows): the crypto inventory then FAILs on P-256, DSA and RSA
-below 3072 bits instead of listing them as INFO (playbook Appendix B). `verify/selftest.sh`
-checks that logic against fixtures.
+(`-CryptoProfile cnsa` on Windows): those curves, except Curve25519, and RSA below
+3072 bits then FAIL too.
+`verify/selftest.sh` and `verify/selftest.ps1` check that logic against fixtures.
 
 ### Web mode
 
@@ -247,9 +251,10 @@ Windows `-Upgrade`). The install slug stays `app-hardening` no matter what you n
 - **Web compliance.** Web controls (W1–W16) map to OWASP **ASVS 5.0** chapters in
   `references/web.md` → ASVS 5.0 mapping.
 - **Post-quantum.** `references/playbook.md` → Appendix B applies NSA advisory PP-26-4956
-  (CNSA 2.0): a **default** crypto profile (hardware-backed keys first), an opt-in **cnsa**
+  (CNSA 2.0), the US follow-up joint statement of 30 December 2026 and NIST's transition
+  dates: a **default** crypto profile (hardware-backed keys first), an opt-in **cnsa**
   profile, a crypto inventory in assess, and TLS 1.3 with post-quantum or hybrid key
-  exchange where both sides offer it.
+  exchange, with classical-only endpoints recorded as findings.
 - **Red-team loop.** Static verify proves a control *exists*, not that it *holds*. Pair this
   defensive skill with an offensive app-audit agent that attacks the build
   (root/debug/MITM/hook bypass) and measures what survives — on a build **you own or are
@@ -284,7 +289,7 @@ app-hardening/
 │  ├─ android·ios·macos·windows·linux.md   per-control native implementations
 │  ├─ web.md              web control set W1–W16 (browser apps, backends, web shells)
 │  └─ web-frameworks.md   where each W control lives per framework (SPA + back end)
-└─ verify/               runnable harness (verify.sh / verify.ps1) + selftest.sh
+└─ verify/               runnable harness (verify.sh / verify.ps1) + selftest.sh / selftest.ps1
 ```
 
 Every agent entry file is thin and routes to `references/` — the implementation knowledge

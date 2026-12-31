@@ -37,7 +37,9 @@ using var key = CngKey.Create(CngAlgorithm.ECDsaP256, "app_signing_key", cngPara
 Use the key by handle; it never leaves the TPM. Attest provenance to the server
 where the platform supports TPM key attestation.
 
-**Crypto profile (playbook Appendix B).** `ECDsaP256` above is the default profile.
+**Crypto profile (playbook Appendix B).** `ECDsaP256` above is the default profile. P-256
+is deprecated (Appendix B.4): record the key in the crypto inventory with a dated plan, and
+raise it to P-384 where the TPM supports that curve, as described next.
 - *cnsa profile:* Windows exposes ML-DSA and ML-KEM through CNG (Windows 11 24H2 and
   later, Windows Server 2025) and .NET 10 (`MLDsa`, `MLKem`; check `IsSupported` at run
   time), but treat them as **software** keys: do not assume the TPM-backed Platform Crypto

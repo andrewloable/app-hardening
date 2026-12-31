@@ -198,15 +198,22 @@ g -n 'rejectUnauthorized: *false|NODE_TLS_REJECT_UNAUTHORIZED|cors\(\)|origin: *
 
 Run this in every assess, whatever the tier. It answers the first action of NSA advisory
 PP-26-4956: which public-key algorithms does the app use, and who controls each one?
-Under the **default** crypto profile the result is information for the report. Under the
-**cnsa** profile every row marked "not approved" needs a plan (playbook Appendix B.2).
+Under every profile, fix or isolate a row marked "mitigate now" first, and give every row
+that uses a curve below 384 bits (P-256, X25519, Ed25519, secp256k1) a plan with a date (playbook
+Appendix B.2 and B.4). Under the **cnsa** profile every row marked "not approved" needs a
+plan.
 
 ```bash
 # Public-key algorithms NOT approved in CNSA 2.0 or CNSA 1.0
 grep -rEniI 'secp256r1|prime256v1|(^|[^A-Za-z0-9])(ECDsa|ECDH_?|nist)?P-?256([^A-Za-z0-9]|$)' .   # P-256
+grep -rEniI 'secp224[rk]1|secp256k1|k256::|brainpoolP?(224|256|320|384|512)|sect(233|239|283)[rk]1|prime239v[123]|nist[- ]?[kb]-?(233|283)|(^|[^A-Za-z0-9])(ECDsa|ECDH_?|nist)?P-?224([^A-Za-z0-9]|$)' .   # secp256k1, P-224, Brainpool, binary curves
 grep -rEniI 'Ed25519|X25519|Curve25519' .                                       # Curve25519 family
 grep -rEniI 'RSA.{0,12}(1024|2048)|(1024|2048).{0,12}RSA' .                     # RSA below 3072 bits
-grep -rEniI '(^|[^A-Za-z0-9-])DSA([^A-Za-z0-9]|$)' .                            # DSA (not ML-DSA / ECDSA)
+grep -rEniI '(^|[^A-Za-z0-9-])DSA([^A-Za-z0-9]|$)|withDSA|ssh-dss' .            # DSA (not ML-DSA / ECDSA)
+# Mitigate now in every profile (playbook Appendix B.2): DSA above, and these three
+grep -rEniI 'secp(112|128|160|192)[rk][12]|prime192v[123]|sect(113|131|163|193)[rk][12]|nist[- ]?[kb]-?163|brainpoolP?(160|192)|(ECDsa|ECDH_?|nist)P-?192([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])P-192([^A-Za-z0-9]|$)' .   # curves below 224 bits
+grep -rEniI 'modp(768|1024|1536)|modp2048s(224|256)|DH_GROUP_(768|1024|1536)_BIT_MODP|DH_get_(1024_160|2048_224|2048_256)|diffie-hellman-group1-sha1|dh[-_ ]?group[-_ :=]{0,3}(1|2|5|22|23|24)([^0-9]|$)|DiffieHellmanGroup[^A-Za-z0-9]{0,4}group(1|2|5)([^0-9]|$)' .   # deprecated DH groups
+grep -rEniI 'BN254|alt_?bn128|(^|[^A-Za-z0-9])bn256([^A-Za-z0-9]|$)|BLS12[-_]?(377|381)|Groth16|(^|[^A-Za-z0-9])KZG([^A-Za-z0-9]|$)|bilinear[-_ ]pairing|pairing[-_ ]friendly' .   # pairing-based cryptography
 # Elliptic-curve keys whose curve is set by a number, not a name: open each hit and read the size
 grep -rEniI 'kSecAttrKeyTypeECSECPrimeRandom|KEY_ALGORITHM_EC|ECGenParameterSpec|CngAlgorithm\.ECD' .
 # Hashes below SHA-384
@@ -225,16 +232,22 @@ hardware root of trust behind the key store (C3).
 Report one row per use:
 
 ```
-| Use                  | Algorithm            | Where (file:line) | Controlled by | CNSA status   | Plan |
-|----------------------|----------------------|-------------------|---------------|---------------|------|
-| C3 signing key       | ECDSA P-256 (hardware) | Keys.swift:39   | app           | not approved  | ML-DSA-87 once min OS allows |
-| C11 TLS key exchange | X25519MLKEM768       | handshake test    | app + server  | hybrid (RFC 10024) | — |
-| C11 pin digest       | SHA-256              | net_config.xml:9  | platform-fixed | not approved | record as residual risk |
-| C6 attestation chain | vendor's             | —                 | vendor        | vendor-owned  | ask vendor |
+| Priority | Use                  | Algorithm            | Where (file:line) | Controlled by | CNSA status   | Plan |
+|----------|----------------------|----------------------|-------------------|---------------|---------------|------|
+| 2        | C3 signing key       | ECDSA P-256 (hardware) | Keys.swift:39   | app           | not approved  | ML-DSA key by 2027-12-31, once min OS allows |
+| 2        | C6 attestation chain | vendor's             | —                 | vendor        | vendor-owned  | ask vendor; follow up by 2027-06-30 |
+| 3        | C11 pin digest       | SHA-256              | net_config.xml:9  | platform-fixed | not approved | record as residual risk |
+| —        | C11 TLS key exchange | X25519MLKEM768       | handshake test    | app + server  | hybrid (RFC 10024) | — |
 ```
 
 `CNSA status` is one of: `CNSA 2.0`, `CNSA 1.0 (interim)`, `hybrid (RFC 10024)`,
-`not approved`, `vendor-owned`. The same table goes into the report (playbook §7).
+`not approved`, `mitigate now` (DSA, a deprecated Diffie-Hellman group, pairing-based
+cryptography, a curve below 224 bits — playbook Appendix B.2), `vendor-owned`. The same table goes into the
+report (playbook §7).
+
+Give every row a `Priority` by playbook Appendix B.3 rule 7 — `1` mitigate now, `2` a curve
+below 384 bits in a long-lived, exposed or slow-to-change use, `3` any other row that is
+not approved, `—` a row that needs no change — and sort the table by it.
 
 ## Scoring
 
@@ -246,5 +259,6 @@ Web: score W1–W16 the same way and report coverage by ASVS 5.0 chapter (`web.m
 mapping) and by web tier (`web.md` → Sensitivity tiers). A T2+ web app with any `missing` in
 W4/W5/W6/W7/W9 is **not** at tier — list those first.
 
-The crypto inventory is not scored into MASVS coverage. Under the **cnsa** profile, list
-every `not approved` row that has no plan directly after the tier gaps.
+The crypto inventory is not scored into MASVS coverage. Directly after the tier gaps, list
+every `mitigate now` row and every row on a curve below 384 bits that has no dated plan.
+Under the **cnsa** profile, also list every `not approved` row that has no plan.

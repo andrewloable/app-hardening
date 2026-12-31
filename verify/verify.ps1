@@ -14,7 +14,7 @@
   # Artifacts: APK | AAB (bundletool) | EXE/DLL/MSI/MSIX/APPX (Authenticode) | IPA (read-only).
   # Apple .app/.xcarchive/.pkg/.dmg need macOS codesign — use verify/verify.sh there.
   # -Tier 1 treats missing TLS pinning (C11) as WARN not FAIL (local-only app, no network).
-  # -CryptoProfile cnsa turns the crypto inventory (playbook Appendix B) from INFO into WARN/FAIL.
+  # Crypto inventory (playbook Appendix B), every profile: DSA, deprecated DH groups, pairings and curves below 224 bits FAIL; other curves than P-384/P-521 WARN. -CryptoProfile cnsa also FAILs those (not Curve25519) and RSA below 3072 bits.
   # Web apps (control set W1–W16, references/web.md) — native checks are skipped:
   #   pwsh verify/verify.ps1 -Platform web -Project <DIR> [-Artifact <BUILD_DIR>] [-HeadersFile <FILE> | -Url <URL>]
 #>
@@ -343,8 +343,9 @@ $sec = Get-ChildItem -Path $Project -Recurse -File -ErrorAction SilentlyContinue
 if($sec){ F "hardcoded secret-like literal found ($($sec.Path):$($sec.LineNumber)) — C3/C16" } else { P "no hardcoded secret-like literals in source" }
 
 # ---- Crypto inventory (playbook Appendix B) ------------------------------------
-# NSA advisory PP-26-4956 step 1. default profile: INFO only (not counted).
-# cnsa profile: WARN or FAIL. Name-based scan: read the file it names before acting.
+# NSA advisory PP-26-4956 step 1. default profile: the mitigate-now list FAILs, deprecated
+# curves WARN, the rest is INFO (not counted). cnsa profile: every finding WARNs or FAILs.
+# Name-based scan: read the file it names before acting.
 Write-Host "Crypto inventory (playbook Appendix B, profile: $CryptoProfile)"
 function Inv($sev, $label, $pattern){
   $h = PGrep $pattern
@@ -353,11 +354,27 @@ function Inv($sev, $label, $pattern){
   elseif($sev -eq "F"){ F "$label in use ($h) — not CNSA-approved (Appendix B)" }
   else{ W "$label in use ($h) — not CNSA-approved (Appendix B)" }
 }
+# Curves below 384 bits (NIST: deprecated since 2026-12-30, no new signatures or key
+# establishment after 2027-12-31). default profile: WARN. cnsa profile: as Inv.
+function InvDep($sev, $label, $pattern){
+  $h = PGrep $pattern
+  if(-not $h){ return }
+  if($CryptoProfile -ne "cnsa"){ W "$label in use ($h) — deprecated curve, no new use after 2027-12-31: record a dated plan (Appendix B)" }
+  elseif($sev -eq "F"){ F "$label in use ($h) — not CNSA-approved (Appendix B)" }
+  else{ W "$label in use ($h) — not CNSA-approved (Appendix B)" }
+}
 $NB = '(^|[^A-Za-z0-9])'; $NE = '([^A-Za-z0-9]|$)'
-Inv "F" "P-256 curve" ('secp256r1|prime256v1|' + $NB + '(ECDsa|ECDH_?|nist)?P-?256' + $NE)
+# ([^M]|$): an RFC 10024 hybrid group name (SecP256r1MLKEM768, X25519MLKEM768) is not a hit.
+InvDep "F" "P-256 curve" ('secp256r1([^M]|$)|prime256v1|' + $NB + '(ECDsa|ECDH_?|nist)?P-?256' + $NE)
+InvDep "F" "other curve outside P-384/P-521 (secp256k1, P-224, Brainpool, binary curves)" ('secp224[rk]1|secp256k1|k256::|brainpoolP?(224|256|320|384|512)|sect(233|239|283)[rk]1|prime239v[123]|nist[- ]?[kb]-?(233|283)|' + $NB + '(ECDsa|ECDH_?|nist)?P-?224' + $NE)
 Inv "F" "RSA below 3072 bits" 'RSA.{0,12}(1024|2048)|(1024|2048).{0,12}RSA'
-Inv "F" "DSA" ('(^|[^A-Za-z0-9-])DSA' + $NE)
-Inv "W" "Curve25519 family (Ed25519/X25519; acceptable only inside an RFC 10024 hybrid)" 'Ed25519|X25519|Curve25519'
+# Mitigate-now list (USG joint statement, 2026-12-30): FAIL in every profile.
+function InvNow($label, $pattern){ $h = PGrep $pattern; if($h){ F "$label in use ($h) — mitigate now in every profile (Appendix B.2)" } }
+InvNow "DSA" ('(^|[^A-Za-z0-9-])DSA' + $NE + '|withDSA|ssh-dss')
+InvNow "deprecated Diffie-Hellman group" 'modp(768|1024|1536)|modp2048s(224|256)|DH_GROUP_(768|1024|1536)_BIT_MODP|DH_get_(1024_160|2048_224|2048_256)|diffie-hellman-group1-sha1|dh[-_ ]?group[-_ :=]{0,3}(1|2|5|22|23|24)([^0-9]|$)|DiffieHellmanGroup[^A-Za-z0-9]{0,4}group(1|2|5)([^0-9]|$)'
+InvNow "elliptic curve below 224 bits (P-192 and older)" ('secp(112|128|160|192)[rk][12]|prime192v[123]|sect(113|131|163|193)[rk][12]|nist[- ]?[kb]-?163|brainpoolP?(160|192)|(ECDsa|ECDH_?|nist)P-?192' + $NE + '|' + $NB + 'P-192' + $NE)
+InvNow "pairing-based cryptography" ('BN254|alt_?bn128|' + $NB + 'bn256' + $NE + '|BLS12[-_]?(377|381)|Groth16|' + $NB + 'KZG' + $NE + '|bilinear[-_ ]pairing|pairing[-_ ]friendly')
+InvDep "W" "Curve25519 family (Ed25519/X25519 outside an RFC 10024 hybrid)" 'Ed25519|Curve25519|X25519([^M]|$)'
 Inv "W" "SHA-256 (CNSA wants SHA-384/512; record platform-fixed digests as residual risk)" 'SHA-?256'
 $h = PGrep ('ML-?KEM|ML-?DSA|XMSS|' + $NB + 'LMS' + $NE)
 if($h){ if($CryptoProfile -eq "cnsa"){ P "post-quantum algorithm referenced ($h)" } else { I "post-quantum algorithm referenced ($h)" } }
@@ -446,7 +463,7 @@ S "C7/C8 run under altered privilege / a VM → correct ThreatEvent must fire"
 S "C9  attach a debugger → compromised verdict"
 S "C10 inject an unsigned DLL → blocked by mitigation policy / detected (README → Red-team loop)"
 S "C11 MITM with a machine-trusted rogue CA → connection must fail"
-S "C11 handshake with the production endpoint → TLS 1.3 and, where offered, a PQ or RFC 10024 hybrid group"
+S "C11 handshake with the production endpoint → TLS 1.3 and a PQ or RFC 10024 hybrid group; classical-only is a finding to record"
 S "C13 screenshot/record a protected window → blank/blocked"
 S "C15 invoke a gated op without Windows Hello → key unusable"
 

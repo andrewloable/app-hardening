@@ -89,7 +89,8 @@ TEE/StrongBox. Keys are non-exportable — you use them by handle, never read th
 
 **Crypto profile (playbook Appendix B).** The AES-256 key above meets both profiles.
 For asymmetric keys (signing, C15):
-- *default profile:* EC P-256, StrongBox-backed where the device has it.
+- *default profile:* EC P-256, StrongBox-backed where the device has it. P-256 is
+  deprecated (Appendix B.4): record the key in the crypto inventory with a dated plan.
 - *cnsa profile:* on Android 17 and later, generate an ML-DSA-87 key in Android Keystore
   through the standard `KeyPairGenerator` API. Confirm the algorithm name in the Android 17
   `KeyProperties` reference before use; the key is TEE-backed, so treat StrongBox as

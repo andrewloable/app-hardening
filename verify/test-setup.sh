@@ -42,6 +42,12 @@ out="$(cd "$T/ver" && HOME="$T/ver-home" bash "$SETUP" --project --copy 2>&1)"
 good=0; case "$out" in *"$want"*) good=1;; esac
 res setup-prints-version "$good" "want '$want'"
 
+# A release bumps both files: the newest numbered changelog heading must equal VERSION.
+root="$(dirname "$SETUP")"
+top="$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$root/CHANGELOG.md" | sed -n 1p)"
+good=0; [ -n "$top" ] && [ "$top" = "$(cat "$root/VERSION")" ] && good=1
+res changelog-matches-version "$good" "changelog '$top'"
+
 echo
 echo "$ok passed, $bad failed"
 [ "$bad" -eq 0 ]

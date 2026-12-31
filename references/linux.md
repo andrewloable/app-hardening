@@ -35,7 +35,8 @@ mandatory-access-control LSM, IMA/EVM, PAM) — no third-party security product.
   bridge. The private key never leaves the TPM.
 - **Crypto profile (playbook Appendix B):** TPM key algorithms depend on the chip, so
   probe them (`tpm2_getcap ecc-curves`, `tpm2_getcap algorithms`) instead of assuming.
-  Default profile: ECC P-256. cnsa profile: ECC P-384 where the chip lists it; treat a
+  Default profile: ECC P-256, recorded in the crypto inventory with a dated plan (P-256 is
+  deprecated, Appendix B.4). cnsa profile: ECC P-384 where the chip lists it; treat a
   post-quantum TPM key as unavailable unless the probe shows one; otherwise keep the
   TPM's P-256 key and record it as residual risk (Appendix B.3 rule 4). Send the
   algorithm name with every public key and signature (Appendix B.3 rule 3).

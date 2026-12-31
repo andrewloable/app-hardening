@@ -12,8 +12,8 @@
 #   verify/verify.sh --artifact MyApp.ipa --project .   # iOS  (entitlements need macOS codesign)
 #
 # --tier 1 treats missing TLS pinning (C11) as WARN not FAIL (only for a T1 app that makes no network calls).
-# --crypto-profile cnsa turns the crypto inventory (playbook Appendix B) from INFO into
-# WARN/FAIL: P-256, DSA and RSA below 3072 bits FAIL. Default is "default" (INFO only).
+# Crypto inventory (playbook Appendix B), every profile: DSA, deprecated DH groups, pairings and
+# curves below 224 bits FAIL; other curves than P-384/P-521 WARN. cnsa also FAILs those (not Curve25519) and RSA below 3072 bits.
 # Needs (degrades gracefully if absent): grep, file, strings, unzip, readelf, aapt2/bundletool;
 # codesign/pkgutil/spctl are macOS built-ins (Apple-artifact checks SKIP without them).
 set -uo pipefail
@@ -330,7 +330,8 @@ if [ -n "$(grep -rEniI $EXCL '(api[_-]?key|client[_-]?secret|bearer)[^A-Za-z0-9]
 
 # ---- Crypto inventory (playbook Appendix B) ------------------------------------
 # NSA advisory PP-26-4956 step 1: know which public-key algorithms the app uses.
-# default profile: findings are INFO (not counted). cnsa profile: they WARN or FAIL.
+# default profile: the mitigate-now list FAILs, deprecated curves WARN, the rest is INFO
+# (not counted). cnsa profile: every finding WARNs or FAILs.
 # ponytail: name-based grep. It misses a curve chosen only by a number (for example
 # kSecAttrKeySizeInBits 256) and can hit an unrelated identifier, so read the file it
 # names before acting. Upgrade path: parse the built artifact's certificates and keys.
@@ -342,11 +343,28 @@ inv(){
   elif [ "$1" = F ]; then F "$2 in use ($HIT) — not CNSA-approved (Appendix B)"
   else W "$2 in use ($HIT) — not CNSA-approved (Appendix B)"; fi
 }
+# Curves below 384 bits (NIST: deprecated since 2026-12-30, no new signatures or key
+# establishment after 2027-12-31). default profile: WARN. cnsa profile: as inv.
+# inv_dep <F|W: severity under cnsa> <label> <regex>
+inv_dep(){
+  pgrep_ "$3" || return 0
+  if [ "$CRYPTO_PROFILE" != "cnsa" ]; then W "$2 in use ($HIT) — deprecated curve, no new use after 2027-12-31: record a dated plan (Appendix B)"
+  elif [ "$1" = F ]; then F "$2 in use ($HIT) — not CNSA-approved (Appendix B)"
+  else W "$2 in use ($HIT) — not CNSA-approved (Appendix B)"; fi
+}
 NB='(^|[^A-Za-z0-9])'; NE='([^A-Za-z0-9]|$)'
-inv F "P-256 curve" "secp256r1|prime256v1|${NB}(ECDsa|ECDH_?|nist)?P-?256${NE}"
+# ([^M]|$): an RFC 10024 hybrid group name (SecP256r1MLKEM768, X25519MLKEM768) is not a hit.
+inv_dep F "P-256 curve" "secp256r1([^M]|$)|prime256v1|${NB}(ECDsa|ECDH_?|nist)?P-?256${NE}"
+inv_dep F "other curve outside P-384/P-521 (secp256k1, P-224, Brainpool, binary curves)" "secp224[rk]1|secp256k1|k256::|brainpoolP?(224|256|320|384|512)|sect(233|239|283)[rk]1|prime239v[123]|nist[- ]?[kb]-?(233|283)|${NB}(ECDsa|ECDH_?|nist)?P-?224${NE}"
 inv F "RSA below 3072 bits" "RSA.{0,12}(1024|2048)|(1024|2048).{0,12}RSA"
-inv F "DSA" "(^|[^A-Za-z0-9-])DSA${NE}"
-inv W "Curve25519 family (Ed25519/X25519; acceptable only inside an RFC 10024 hybrid)" "Ed25519|X25519|Curve25519"
+# Mitigate-now list (USG joint statement, 2026-12-30): FAIL in every profile.
+# inv_now <label> <regex>
+inv_now(){ pgrep_ "$2" && F "$1 in use ($HIT) — mitigate now in every profile (Appendix B.2)"; return 0; }
+inv_now "DSA" "(^|[^A-Za-z0-9-])DSA${NE}|withDSA|ssh-dss"
+inv_now "deprecated Diffie-Hellman group" "modp(768|1024|1536)|modp2048s(224|256)|DH_GROUP_(768|1024|1536)_BIT_MODP|DH_get_(1024_160|2048_224|2048_256)|diffie-hellman-group1-sha1|dh[-_ ]?group[-_ :=]{0,3}(1|2|5|22|23|24)([^0-9]|$)|DiffieHellmanGroup[^A-Za-z0-9]{0,4}group(1|2|5)([^0-9]|$)"
+inv_now "elliptic curve below 224 bits (P-192 and older)" "secp(112|128|160|192)[rk][12]|prime192v[123]|sect(113|131|163|193)[rk][12]|nist[- ]?[kb]-?163|brainpoolP?(160|192)|(ECDsa|ECDH_?|nist)P-?192${NE}|${NB}P-192${NE}"
+inv_now "pairing-based cryptography" "BN254|alt_?bn128|${NB}bn256${NE}|BLS12[-_]?(377|381)|Groth16|${NB}KZG${NE}|bilinear[-_ ]pairing|pairing[-_ ]friendly"
+inv_dep W "Curve25519 family (Ed25519/X25519 outside an RFC 10024 hybrid)" "Ed25519|Curve25519|X25519([^M]|$)"
 inv W "SHA-256 (CNSA wants SHA-384/512; record platform-fixed digests as residual risk)" "SHA-?256"
 if pgrep_ "ML-?KEM|ML-?DSA|XMSS|${NB}LMS${NE}"; then
   if [ "$CRYPTO_PROFILE" = "cnsa" ]; then P "post-quantum algorithm referenced ($HIT)"; else I "post-quantum algorithm referenced ($HIT)"; fi
@@ -464,7 +482,7 @@ S "C7/C8 run on rooted/jailbroken/emulated device → correct ThreatEvent must f
 S "C9  attach a debugger → compromised verdict"
 S "C10 inject a hooking/instrumentation framework → detected (see README → Red-team loop)"
 S "C11 MITM with a device-trusted rogue CA → connection must fail"
-S "C11 handshake with the production endpoint → TLS 1.3 and, where offered, a PQ or RFC 10024 hybrid group (OpenSSL 3.5+: openssl s_client -connect HOST:443 -tls1_3 -groups X25519MLKEM768)"
+S "C11 handshake with the production endpoint → TLS 1.3 and a PQ or RFC 10024 hybrid group; classical-only is a finding to record (OpenSSL 3.5+: openssl s_client -connect HOST:443 -tls1_3 -groups X25519MLKEM768)"
 S "C13 screenshot/record a protected screen → blank/blocked"
 S "C15 invoke a gated op without biometric → key unusable"
 

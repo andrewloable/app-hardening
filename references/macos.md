@@ -22,7 +22,8 @@ controls (code signing, notarization, hardened runtime) that do a lot of the wor
 ## C3 — Hardware-backed keys (Secure Enclave on Apple Silicon / T2)
 - Identical Secure Enclave API to iOS (`kSecAttrTokenIDSecureEnclave`, ECC P-256).
 - Crypto profile (playbook Appendix B): as iOS C3. Default profile keeps the P-256 Secure
-  Enclave key. Under the cnsa profile use CryptoKit's `SecureEnclave.MLDSA87` /
+  Enclave key and records it in the crypto inventory with a dated plan (P-256 is
+  deprecated, Appendix B.4). Under the cnsa profile use CryptoKit's `SecureEnclave.MLDSA87` /
   `SecureEnclave.MLKEM1024` key types where the CryptoKit reference lists them for your
   macOS deployment target; otherwise keep P-256 and record it as residual risk.
 - On Intel Macs without a T2, fall back to a Keychain key with
